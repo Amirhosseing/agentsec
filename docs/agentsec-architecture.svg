@@ -1,0 +1,385 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="744" viewBox="0 0 1280 744" role="img" aria-labelledby="title desc">
+  <title id="title">AgentSec architecture: one CLI and versioned bundle for the eight Agent Security Stack tools</title>
+  <desc id="desc">A release bundle contains agentsec, eight pinned tool binaries and share self-test data. agentsec dispatches through passthrough, tools, doctor and run recipes to Preflight, Agent Preflight, TrustGate, Preflight Detect, Agent Identity Graph, AgentIR, MCPMap and Agent Catalog. A bottom pipeline shows mcpmap plan, agent-preflight check, aig build, agentsec run catalog, agentsec run incident and preflight-detect scan.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1222"/>
+      <stop offset="0.55" stop-color="#0d1930"/>
+      <stop offset="1" stop-color="#101d36"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.12" cy="0.05" r="0.6">
+      <stop offset="0" stop-color="#0ea5e9" stop-opacity="0.22"/>
+      <stop offset="0.6" stop-color="#6366f1" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#0a1222" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="logo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="cmdCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#101f3a"/>
+      <stop offset="1" stop-color="#0c172b"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#2b4a75" fill-opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1280" height="744" fill="url(#bg)"/>
+  <rect width="1280" height="744" fill="url(#glow)"/>
+  <rect x="24" y="24" width="1232" height="696" rx="24" fill="url(#dots)" opacity="0.55"/>
+
+  <!-- Header -->
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect x="56" y="38" width="48" height="48" rx="13" fill="url(#logo)"/>
+    <g fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 70 54 L 80 62 L 70 70"/>
+      <path d="M 84 70 L 94 70"/>
+    </g>
+    <text x="120" y="77" font-size="44" font-weight="800" letter-spacing="-0.8" fill="#f8fafc">AgentSec</text>
+    <text x="122" y="101" font-size="15" fill="#94a3b8">One CLI · Eight security tools · One versioned bundle</text>
+
+    <!-- Header pills -->
+    <g>
+      <rect x="982" y="46" width="66" height="26" rx="13" fill="#12233d" stroke="#2b4a75"/>
+      <text x="1015" y="63" text-anchor="middle" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#7dd3fc">v0.1.0</text>
+
+      <rect x="1056" y="46" width="84" height="26" rx="13" fill="#12233d" stroke="#2b4a75"/>
+      <circle cx="1071" cy="59" r="3.2" fill="#34d399"/>
+      <text x="1080" y="63" font-size="11" fill="#cbd5e1">zero deps</text>
+
+      <rect x="1148" y="46" width="84" height="26" rx="13" fill="#12233d" stroke="#2b4a75"/>
+      <text x="1190" y="63" text-anchor="middle" font-size="11" fill="#cbd5e1">Apache-2.0</text>
+    </g>
+  </g>
+
+  <!-- Section labels -->
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.5" fill="#7dd3fc">
+    <text x="48" y="136">1 · GET THE BUNDLE</text>
+    <text x="324" y="136">2 · ONE COMMAND</text>
+    <text x="584" y="136">3 · THE EIGHT TOOLS</text>
+  </g>
+  <text x="1232" y="136" text-anchor="end" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#64748b">each tool repository stays authoritative</text>
+
+  <!-- ============ 1. Bundle card ============ -->
+  <g transform="translate(48,150)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="252" height="406" rx="16" fill="#111d33" stroke="#263a5c"/>
+    <text x="20" y="32" font-size="17" font-weight="700" fill="#f8fafc">Release bundle</text>
+    <text x="20" y="50" font-size="11" fill="#64748b">pinned by tools.lock</text>
+
+    <rect x="16" y="64" width="220" height="36" rx="8" fill="#0b162a" stroke="#2c4266"/>
+    <text x="28" y="87" font-family="'Cascadia Code', Consolas, monospace" font-size="10.8" fill="#7dd3fc">agentsec_&lt;ver&gt;_&lt;os&gt;_&lt;arch&gt;/</text>
+
+    <text x="20" y="126" font-size="9.5" font-weight="700" letter-spacing="1.4" fill="#64748b">INSIDE</text>
+
+    <!-- agentsec launcher -->
+    <rect x="16" y="136" width="220" height="32" rx="7" fill="#0ea5e9" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.55"/>
+    <text x="28" y="157" font-family="'Cascadia Code', Consolas, monospace" font-size="12.5" font-weight="700" fill="#e0f2fe">agentsec</text>
+    <text x="224" y="157" text-anchor="end" font-size="10" fill="#7dd3fc">unified CLI</text>
+
+    <!-- Tool chips: 2 columns x 4 rows -->
+    <g font-family="'Cascadia Code', Consolas, monospace" font-size="9.2" fill="#cbd5e1">
+      <rect x="16" y="176" width="106" height="22" rx="6" fill="#0d1930" stroke="#263a5c"/>
+      <text x="24" y="191">catalog</text>
+      <rect x="130" y="176" width="106" height="22" rx="6" fill="#0d1930" stroke="#263a5c"/>
+      <text x="138" y="191">mcpmap</text>
+
+      <rect x="16" y="202" width="106" height="22" rx="6" fill="#0d1930" stroke="#263a5c"/>
+      <text x="24" y="217">aig</text>
+      <rect x="130" y="202" width="106" height="22" rx="6" fill="#0d1930" stroke="#263a5c"/>
+      <text x="138" y="217">agentir</text>
+
+      <rect x="16" y="228" width="106" height="22" rx="6" fill="#0d1930" stroke="#263a5c"/>
+      <text x="24" y="243">trustgate</text>
+      <rect x="130" y="228" width="106" height="22" rx="6" fill="#0d1930" stroke="#263a5c"/>
+      <text x="138" y="243">agent-preflight</text>
+
+      <rect x="16" y="254" width="106" height="22" rx="6" fill="#0d1930" stroke="#263a5c"/>
+      <text x="24" y="269">preflight-detect</text>
+      <rect x="130" y="254" width="106" height="22" rx="6" fill="#0d1930" stroke="#263a5c"/>
+      <text x="138" y="269">preflight</text>
+    </g>
+
+    <!-- share / self-test data -->
+    <rect x="16" y="290" width="220" height="46" rx="8" fill="#0d1930" stroke="#263a5c"/>
+    <text x="28" y="309" font-family="'Cascadia Code', Consolas, monospace" font-size="10.5" fill="#fde68a">share/</text>
+    <text x="76" y="309" font-size="10" fill="#94a3b8">demo · rules · fixtures</text>
+    <text x="28" y="326" font-size="10" fill="#94a3b8">self-test data for the bundled doctor</text>
+
+    <text x="20" y="362" font-size="9.5" font-weight="700" letter-spacing="1.4" fill="#64748b">TARGETS</text>
+    <text x="20" y="379" font-size="11.5" fill="#cbd5e1">linux · darwin  (amd64 / arm64)</text>
+    <text x="20" y="396" font-size="11.5" fill="#cbd5e1">windows  (amd64)</text>
+  </g>
+
+  <!-- ============ 2. Command card ============ -->
+  <g transform="translate(324,150)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="236" height="406" rx="16" fill="url(#cmdCard)" stroke="#2b4a75"/>
+
+    <!-- Terminal header -->
+    <circle cx="20" cy="20" r="4" fill="#fb7185"/>
+    <circle cx="32" cy="20" r="4" fill="#fbbf24"/>
+    <circle cx="44" cy="20" r="4" fill="#34d399"/>
+    <text x="58" y="24" font-family="'Cascadia Code', Consolas, monospace" font-size="10.5" fill="#64748b">agentsec</text>
+
+    <!-- Hero command -->
+    <text x="18" y="60" font-family="'Cascadia Code', Consolas, monospace" font-size="12" font-weight="700" fill="#38bdf8">$</text>
+    <text x="34" y="60" font-family="'Cascadia Code', Consolas, monospace" font-size="11.6" fill="#e2e8f0">agentsec &lt;tool&gt; [args...]</text>
+    <text x="18" y="77" font-size="10" fill="#94a3b8">passthrough · no shell · any flags</text>
+
+    <line x1="18" y1="89" x2="218" y2="89" stroke="#1e3355"/>
+
+    <!-- Subcommands -->
+    <g font-family="'Cascadia Code', Consolas, monospace" font-size="11.3" fill="#bae6fd">
+      <text x="18" y="111">agentsec tools [--json]</text>
+      <text x="18" y="151">agentsec doctor [--json]</text>
+      <text x="18" y="191">agentsec run &lt;recipe&gt;</text>
+      <text x="18" y="243">agentsec version [--json]</text>
+    </g>
+    <g font-size="10" fill="#94a3b8">
+      <text x="18" y="126">resolved paths, sources, versions</text>
+      <text x="18" y="166">offline self-tests · --require-all</text>
+      <text x="18" y="206">catalog · incident ·</text>
+      <text x="18" y="219">validate-preflight</text>
+    </g>
+
+    <line x1="18" y1="260" x2="218" y2="260" stroke="#1e3355"/>
+
+    <!-- Feature pills -->
+    <g>
+      <rect x="18" y="274" width="60" height="22" rx="11" fill="#0b162a" stroke="#24385a"/>
+      <text x="48" y="289" text-anchor="middle" font-size="9.5" fill="#cbd5e1">no shell</text>
+
+      <rect x="84" y="274" width="54" height="22" rx="11" fill="#0b162a" stroke="#24385a"/>
+      <text x="111" y="289" text-anchor="middle" font-size="9.5" fill="#cbd5e1">offline</text>
+
+      <rect x="144" y="274" width="74" height="22" rx="11" fill="#0b162a" stroke="#24385a"/>
+      <text x="181" y="289" text-anchor="middle" font-size="9.5" fill="#cbd5e1">exit codes</text>
+    </g>
+
+    <text x="18" y="326" font-size="9.5" font-weight="700" letter-spacing="1.4" fill="#64748b">EXIT CODES</text>
+    <g font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#7dd3fc">
+      <text x="18" y="344">0</text>
+      <text x="18" y="361">1</text>
+      <text x="18" y="378">2</text>
+    </g>
+    <g font-size="10.3" fill="#cbd5e1">
+      <text x="42" y="344">success</text>
+      <text x="42" y="361">error · missing tool · failed doctor</text>
+      <text x="42" y="378">tool finding threshold · unchanged</text>
+    </g>
+
+    <text x="18" y="398" font-size="9.6" fill="#64748b">stdin · stdout · stderr untouched</text>
+  </g>
+
+  <!-- ============ 3. Tool cards (2 columns x 4 rows) ============ -->
+
+  <!-- Row 1: Preflight -->
+  <g transform="translate(584,150)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="314" height="94" rx="14" fill="#131f36" stroke="#24385a"/>
+    <rect x="0" y="18" width="4" height="58" rx="2" fill="#34d399"/>
+    <rect x="16" y="14" width="36" height="36" rx="10" fill="#34d399" fill-opacity="0.14" stroke="#34d399" stroke-opacity="0.5"/>
+    <g transform="translate(34,32)" fill="none" stroke="#34d399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M -8 -8 L 0 -11 L 8 -8 L 8 0 C 8 5 4 9 0 11 C -4 9 -8 5 -8 0 Z"/>
+      <path d="M -3.6 0.5 L -1 3.3 L 4 -2.5"/>
+    </g>
+    <text x="64" y="28" font-size="16.5" font-weight="700" fill="#f8fafc">Preflight</text>
+    <text x="302" y="28" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1.1" fill="#34d399">PREVENT</text>
+    <text x="64" y="47" font-size="11" fill="#94a3b8">Runtime-aware config preflight for 14</text>
+    <text x="64" y="62" font-size="11" fill="#94a3b8">self-hosted stacks · 121 checks</text>
+    <text x="64" y="80" font-family="'Cascadia Code', Consolas, monospace" font-size="9.5" fill="#34d399">agentsec preflight</text>
+  </g>
+
+  <!-- Row 1: Agent Preflight -->
+  <g transform="translate(918,150)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="314" height="94" rx="14" fill="#131f36" stroke="#24385a"/>
+    <rect x="0" y="18" width="4" height="58" rx="2" fill="#2dd4bf"/>
+    <rect x="16" y="14" width="36" height="36" rx="10" fill="#2dd4bf" fill-opacity="0.14" stroke="#2dd4bf" stroke-opacity="0.5"/>
+    <g transform="translate(34,32)" fill="none" stroke="#2dd4bf" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="-8" y="-4" width="16" height="12" rx="3"/>
+      <path d="M 0 -4 L 0 -8"/>
+      <circle cx="0" cy="-9.5" r="1.4" fill="#2dd4bf" stroke="none"/>
+      <circle cx="-4" cy="1.5" r="1.3" fill="#2dd4bf" stroke="none"/>
+      <circle cx="4" cy="1.5" r="1.3" fill="#2dd4bf" stroke="none"/>
+      <path d="M -3 5 L 3 5"/>
+    </g>
+    <text x="64" y="28" font-size="16.5" font-weight="700" fill="#f8fafc">Agent Preflight</text>
+    <text x="302" y="28" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1.1" fill="#2dd4bf">PREVENT</text>
+    <text x="64" y="47" font-size="11" fill="#94a3b8">Zero-execution preflight for AI agents</text>
+    <text x="64" y="62" font-size="11" fill="#94a3b8">and MCP configs · 20 rules</text>
+    <text x="64" y="80" font-family="'Cascadia Code', Consolas, monospace" font-size="9.5" fill="#2dd4bf">agentsec agent-preflight</text>
+  </g>
+
+  <!-- Row 2: TrustGate -->
+  <g transform="translate(584,254)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="314" height="94" rx="14" fill="#131f36" stroke="#24385a"/>
+    <rect x="0" y="18" width="4" height="58" rx="2" fill="#818cf8"/>
+    <rect x="16" y="14" width="36" height="36" rx="10" fill="#818cf8" fill-opacity="0.14" stroke="#818cf8" stroke-opacity="0.5"/>
+    <g transform="translate(34,32)" fill="none" stroke="#818cf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="-4" cy="-3" r="4.2"/>
+      <path d="M -1.2 0 L 8 9"/>
+      <path d="M 4.2 5.2 L 6.4 3"/>
+      <path d="M 6.5 7.5 L 8.7 5.3"/>
+    </g>
+    <text x="64" y="28" font-size="16.5" font-weight="700" fill="#f8fafc">TrustGate</text>
+    <text x="302" y="28" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1.1" fill="#818cf8">CI → CLOUD</text>
+    <text x="64" y="47" font-size="11" fill="#94a3b8">GitHub Actions → AWS IAM OIDC trust</text>
+    <text x="64" y="62" font-size="11" fill="#94a3b8">audit · 10 checks · SARIF + fixes</text>
+    <text x="64" y="80" font-family="'Cascadia Code', Consolas, monospace" font-size="9.5" fill="#818cf8">agentsec trustgate</text>
+  </g>
+
+  <!-- Row 2: Preflight Detect -->
+  <g transform="translate(918,254)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="314" height="94" rx="14" fill="#131f36" stroke="#24385a"/>
+    <rect x="0" y="18" width="4" height="58" rx="2" fill="#fb923c"/>
+    <rect x="16" y="14" width="36" height="36" rx="10" fill="#fb923c" fill-opacity="0.14" stroke="#fb923c" stroke-opacity="0.5"/>
+    <g transform="translate(34,32)" fill="none" stroke="#fb923c" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="0" cy="0" r="9"/>
+      <circle cx="0" cy="0" r="4.4"/>
+      <circle cx="0" cy="0" r="1.4" fill="#fb923c" stroke="none"/>
+      <path d="M 0 0 L 6.4 -6.4"/>
+    </g>
+    <text x="64" y="28" font-size="16.5" font-weight="700" fill="#f8fafc">Preflight Detect</text>
+    <text x="302" y="28" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1.1" fill="#fb923c">DETECT</text>
+    <text x="64" y="47" font-size="11" fill="#94a3b8">25 detections · fixture replay ·</text>
+    <text x="64" y="62" font-size="11" fill="#94a3b8">AgentIR/OTLP input · OCSF output</text>
+    <text x="64" y="80" font-family="'Cascadia Code', Consolas, monospace" font-size="9.5" fill="#fb923c">agentsec preflight-detect</text>
+  </g>
+
+  <!-- Row 3: AIG -->
+  <g transform="translate(584,358)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="314" height="94" rx="14" fill="#131f36" stroke="#24385a"/>
+    <rect x="0" y="18" width="4" height="58" rx="2" fill="#a78bfa"/>
+    <rect x="16" y="14" width="36" height="36" rx="10" fill="#a78bfa" fill-opacity="0.14" stroke="#a78bfa" stroke-opacity="0.5"/>
+    <g transform="translate(34,32)" fill="none" stroke="#a78bfa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="-6" cy="-5" r="2.6"/>
+      <circle cx="6" cy="-3" r="2.6"/>
+      <circle cx="0" cy="7" r="2.6"/>
+      <path d="M -3.6 -4.2 L 3.4 -3.2"/>
+      <path d="M -4.6 -2.8 L -1.2 4.6"/>
+      <path d="M 4.6 -0.8 L 1.4 4.8"/>
+    </g>
+    <text x="64" y="28" font-size="16.5" font-weight="700" fill="#f8fafc">Agent Identity Graph</text>
+    <text x="302" y="28" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1.1" fill="#a78bfa">IDENTITY</text>
+    <text x="64" y="47" font-size="11" fill="#94a3b8">Agent → credential → role → resource</text>
+    <text x="64" y="62" font-size="11" fill="#94a3b8">blast-radius graph · 10 path queries</text>
+    <text x="64" y="80" font-family="'Cascadia Code', Consolas, monospace" font-size="9.5" fill="#a78bfa">agentsec aig</text>
+  </g>
+
+  <!-- Row 3: AgentIR -->
+  <g transform="translate(918,358)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="314" height="94" rx="14" fill="#131f36" stroke="#24385a"/>
+    <rect x="0" y="18" width="4" height="58" rx="2" fill="#fb7185"/>
+    <rect x="16" y="14" width="36" height="36" rx="10" fill="#fb7185" fill-opacity="0.14" stroke="#fb7185" stroke-opacity="0.5"/>
+    <g transform="translate(34,32)" fill="none" stroke="#fb7185" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="-2.5" cy="-2.5" r="5.6"/>
+      <path d="M 1.6 1.6 L 8 8"/>
+      <path d="M -5 -2.5 L 0 -2.5"/>
+    </g>
+    <text x="64" y="28" font-size="16.5" font-weight="700" fill="#f8fafc">AgentIR</text>
+    <text x="302" y="28" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1.1" fill="#fb7185">RESPOND</text>
+    <text x="64" y="47" font-size="11" fill="#94a3b8">Offline DFIR · hashed evidence vault</text>
+    <text x="64" y="62" font-size="11" fill="#94a3b8">timeline · 14 detections · signing</text>
+    <text x="64" y="80" font-family="'Cascadia Code', Consolas, monospace" font-size="9.5" fill="#fb7185">agentsec agentir</text>
+  </g>
+
+  <!-- Row 4: MCPMap -->
+  <g transform="translate(584,462)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="314" height="94" rx="14" fill="#131f36" stroke="#24385a"/>
+    <rect x="0" y="18" width="4" height="58" rx="2" fill="#38bdf8"/>
+    <rect x="16" y="14" width="36" height="36" rx="10" fill="#38bdf8" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.5"/>
+    <g transform="translate(34,32)" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="0" cy="0" r="9"/>
+      <ellipse cx="0" cy="0" rx="4" ry="9"/>
+      <path d="M -8.6 -3.2 L 8.6 -3.2"/>
+      <path d="M -8.6 3.2 L 8.6 3.2"/>
+    </g>
+    <text x="64" y="28" font-size="16.5" font-weight="700" fill="#f8fafc">MCPMap</text>
+    <text x="302" y="28" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1.1" fill="#38bdf8">EXTERNAL ASM</text>
+    <text x="64" y="47" font-size="11" fill="#94a3b8">Authorized, passive-first discovery of</text>
+    <text x="64" y="62" font-size="11" fill="#94a3b8">MCP, A2A and OAuth endpoints · 8 rules</text>
+    <text x="64" y="80" font-family="'Cascadia Code', Consolas, monospace" font-size="9.5" fill="#38bdf8">agentsec mcpmap</text>
+  </g>
+
+  <!-- Row 4: Agent Catalog -->
+  <g transform="translate(918,462)" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <rect width="314" height="94" rx="14" fill="#131f36" stroke="#24385a"/>
+    <rect x="0" y="18" width="4" height="58" rx="2" fill="#facc15"/>
+    <rect x="16" y="14" width="36" height="36" rx="10" fill="#facc15" fill-opacity="0.14" stroke="#facc15" stroke-opacity="0.5"/>
+    <g transform="translate(34,32)" fill="none" stroke="#facc15" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 0 -6 L 9 -1.5 L 0 3 L -9 -1.5 Z"/>
+      <path d="M -9 3.5 L 0 8 L 9 3.5"/>
+      <path d="M -9 8 L 0 12.5 L 9 8" transform="translate(0,-2.5)"/>
+    </g>
+    <text x="64" y="28" font-size="16.5" font-weight="700" fill="#f8fafc">Agent Catalog</text>
+    <text x="302" y="28" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1.1" fill="#facc15">CATALOG</text>
+    <text x="64" y="47" font-size="11" fill="#94a3b8">Persistent merged registry of agents,</text>
+    <text x="64" y="62" font-size="11" fill="#94a3b8">MCP servers and skills · diff/export</text>
+    <text x="64" y="80" font-family="'Cascadia Code', Consolas, monospace" font-size="9.5" fill="#facc15">agentsec catalog</text>
+  </g>
+
+  <!-- ============ Pipeline strip ============ -->
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <text x="56" y="592" font-size="10" font-weight="700" letter-spacing="1.5" fill="#7dd3fc">THE QUICKSTART PIPELINE · ONE EXAMPLE, EVERY STEP RUN THROUGH AGENTSEC</text>
+
+    <!-- Step 1 -->
+    <g transform="translate(56,606)">
+      <rect width="173" height="62" rx="10" fill="#121e35" stroke="#263c5f"/>
+      <text x="14" y="19" font-size="8.8" font-weight="700" letter-spacing="1.1" fill="#38bdf8">MCPMAP</text>
+      <text x="14" y="37" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#f1f5f9">mcpmap plan</text>
+      <text x="14" y="52" font-size="9.5" fill="#94a3b8">offline · 0 requests</text>
+    </g>
+    <path d="M 235 633 L 246 640 L 235 647" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Step 2 -->
+    <g transform="translate(255,606)">
+      <rect width="173" height="62" rx="10" fill="#121e35" stroke="#263c5f"/>
+      <text x="14" y="19" font-size="8.8" font-weight="700" letter-spacing="1.1" fill="#2dd4bf">AGENT-PREFLIGHT</text>
+      <text x="14" y="37" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#f1f5f9">check → report.json</text>
+      <text x="14" y="52" font-size="9.5" fill="#94a3b8">1 error · 3 warnings</text>
+    </g>
+    <path d="M 434 633 L 445 640 L 434 647" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Step 3 -->
+    <g transform="translate(454,606)">
+      <rect width="173" height="62" rx="10" fill="#121e35" stroke="#263c5f"/>
+      <text x="14" y="19" font-size="8.8" font-weight="700" letter-spacing="1.1" fill="#a78bfa">AIG</text>
+      <text x="14" y="37" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#f1f5f9">aig build</text>
+      <text x="14" y="52" font-size="9.5" fill="#94a3b8">13 nodes · 2 edges</text>
+    </g>
+    <path d="M 633 633 L 644 640 L 633 647" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Step 4 -->
+    <g transform="translate(653,606)">
+      <rect width="173" height="62" rx="10" fill="#121e35" stroke="#263c5f"/>
+      <text x="14" y="19" font-size="8.8" font-weight="700" letter-spacing="1.1" fill="#facc15">CATALOG</text>
+      <text x="14" y="37" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#f1f5f9">run catalog</text>
+      <text x="14" y="52" font-size="9.5" fill="#94a3b8">3 sources → 6 agents + 6 MCP</text>
+    </g>
+    <path d="M 832 633 L 843 640 L 832 647" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Step 5 -->
+    <g transform="translate(852,606)">
+      <rect width="173" height="62" rx="10" fill="#121e35" stroke="#263c5f"/>
+      <text x="14" y="19" font-size="8.8" font-weight="700" letter-spacing="1.1" fill="#fb7185">AGENTIR</text>
+      <text x="14" y="37" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#f1f5f9">run incident</text>
+      <text x="14" y="52" font-size="9.5" fill="#94a3b8">10 verified · JSON/JSONL/OCSF</text>
+    </g>
+    <path d="M 1031 633 L 1042 640 L 1031 647" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Step 6 -->
+    <g transform="translate(1051,606)">
+      <rect width="173" height="62" rx="10" fill="#121e35" stroke="#263c5f"/>
+      <text x="14" y="19" font-size="8.8" font-weight="700" letter-spacing="1.1" fill="#fb923c">PREFLIGHT-DETECT</text>
+      <text x="14" y="37" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#f1f5f9">scan --format agentir</text>
+      <text x="14" y="52" font-size="9.5" fill="#94a3b8">48 events → 26 findings</text>
+    </g>
+  </g>
+
+  <!-- Footer -->
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <line x1="56" y1="696" x2="1224" y2="696" stroke="#1e3355"/>
+    <text x="56" y="720" font-size="11" fill="#64748b">No shell · args, stdio and exit codes passed through · offline by default · Apache-2.0</text>
+    <text x="1224" y="720" text-anchor="end" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#7dd3fc">github.com/Amirhosseing/agentsec</text>
+  </g>
+</svg>

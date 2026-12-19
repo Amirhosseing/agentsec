@@ -33,9 +33,12 @@ To exercise against real tools locally, build or install the tools and point `AG
 | `internal/toolset/` | Tool registry, binary resolution, passthrough execution, version probing |
 | `internal/recipes/` | Built-in recipe definitions and step execution |
 | `tools.lock` | Pinned tool versions bundled by each release |
-| `scripts/build-release.sh` | Build `agentsec` for one target |
+| `scripts/build-release.sh` | Build `agentsec` for one target and stage README/LICENSE/docs/examples |
 | `scripts/bundle-tools.sh` | Download pinned tool release binaries and self-test data (`share/`), then assemble a bundle |
-| `.github/workflows/` | CI test matrix + bundle demo; release bundle workflow |
+| `scripts/smoke-test.sh` | 14-check offline end-to-end test against a real extracted bundle (also run in CI) |
+| `examples/` | Runnable quickstart (`quickstart.sh`, `quickstart.ps1`), synthetic fixtures, captured transcript |
+| `docs/` | `agentsec-architecture.svg`, the diagram embedded in the README (keep it in sync with tool/recipe changes) |
+| `.github/workflows/` | CI test matrix + bundle demo (doctor, smoke test, quickstart); release bundle workflow |
 
 ## Adding or updating a managed tool
 
@@ -50,6 +53,13 @@ To exercise against real tools locally, build or install the tools and point `AG
 2. Routes must go through `Step`/`Execute` so every command line is printed to the progress writer and tool streams/exit codes pass through unchanged.
 3. Keep recipes thin: do not reimplement tool logic or hide flags; never add network access.
 4. Add unit tests (build errors, step args, optional/missing/failing steps) and a CLI test with fake tools; update README and CHANGELOG.
+5. Extend `scripts/smoke-test.sh` (and, if user-facing, `examples/quickstart.*` and `examples/quickstart-transcript.txt`) so the recipe is exercised end-to-end against a real bundle in CI. Update the pipeline strip in `docs/agentsec-architecture.svg` if the example flow changed.
+
+## Quickstart, smoke test and fixtures
+
+- `examples/fixtures/` and everything used by the quickstart/smoke test must stay synthetic: reserved domains only (`demo.test`, `*.example.test`), fake account IDs/ARNs, no real secrets or customer data. The "literal secret" in `examples/fixtures/agent-preflight/risky/.mcp.json` is a clearly fake placeholder used to trigger `mcp/plaintext-secret`.
+- `examples/quickstart-transcript.txt` must be real, captured output from a published release bundle (not hand-written). Re-capture it when tool versions or the quickstart output change; keep the bundle path sanitized as `<bundle>`.
+- The smoke test must remain offline and must never write outside its temp directory. `mcpmap` checks use the scope with `active_probing: false` and a passive fixture, so zero requests are sent.
 
 ## Updating bundled versions
 

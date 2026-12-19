@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# Offline end-to-end smoke test for an AgentSec release bundle.
+#
+# Usage: scripts/smoke-test.sh <bundle-dir>
+#
+# The bundle directory must contain agentsec, the eight tool binaries and the
+# share/ self-test data (exactly what a release archive contains). Every check
+# runs through the bundle's own agentsec binary against synthetic fixtures in
+# examples/fixtures and share/; no network access is used and nothing outside a
+# temporary directory is written.
+set -euo pipefail
+
+BUNDLE_ARG="${1:-}"
+if [ -z "$BUNDLE_ARG" ]; then
+  echo "usage: scripts/smoke-test.sh <bundle-dir>" >&2
+  exit 2
+fi
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUNDLE="$(cd "$BUNDLE_ARG" && pwd)"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) BUNDLE="$(cd "$BUNDLE_ARG" && pwd -W)" ;;
+esac
+
+if [ -x "$BUNDLE/agentsec" ]; then
+  AS="$BUNDLE/agentsec"
+elif [ -x "$BUNDLE/agentsec.exe" ]; then
+  AS="$BUNDLE/agentsec.exe"
+else
+  echo "FAIL: no agentsec binary in $BUNDLE_ARG" >&2
+  exit 1
+fi
+
+SHARE="$BUNDLE/share"
+for req in \
+  "$SHARE/aig/examples/demo/snapshot.json" \
+  "$SHARE/agentir/examples/demo/home" \
+  "$SHARE/preflight-detect/rules" \
+  "$SHARE/preflight-detect/fixtures"; do
+  if [ ! -e "$req" ]; then
+    echo "FAIL: bundle is missing self-test data: $req" >&2
+    exit 1
+  fi
+done
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+cp -R "$ROOT/examples/fixtures/." "$WORK/"
+cd "$WORK"
+
+NOW="2026-12-19T00:00:00Z"
+PASS=0
+
+step() { printf '\n== %s\n' "$*"; }
+ok() { PASS=$((PASS + 1)); printf '   ok: %s\n' "$*"; }
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+as() { "$AS" "$@"; }
+
+expect_exit() {
+  local want="$1"
+  shift
+  set +e
+  "$@"
+  local got=$?
+  set -e
+  if [ "$got" -ne "$want" ]; then
+    fail "expected exit $want, got $got: $*"
+  fi
+}
+
+step "tools discovery"
+as tools --json >tools.json
+grep -q '"total": 8' tools.json || fail "tools total != 8"
+grep -q '"found": 8' tools.json || fail "tools found != 8"
+[ "$(grep -c '"found": true' tools.json)" -eq 8 ] || fail "not all eight tools resolved"
+as tools >tools.txt
+grep -q '8/8 tools available' tools.txt || fail "tools text count"
+if grep -q 'MISSING' tools.txt; then fail "tools text reports MISSING"; fi
+ok "8/8 tools resolved from the bundle"
+
+step "aggregated doctor"
+as doctor --require-all --json >doctor.json
+grep -q '"ok": true' doctor.json || fail "doctor ok != true"
+grep -q '"passed": 8' doctor.json || fail "doctor passed != 8"
+grep -q '"failed": 0' doctor.json || fail "doctor failed != 0"
+grep -q '"missing": 0' doctor.json || fail "doctor missing != 0"
+as doctor --require-all >doctor.txt
+grep -q 'passed=8 failed=0 missing=0 total=8' doctor.txt || fail "doctor summary"
+grep -q 'status: OK' doctor.txt || fail "doctor status"
+ok "doctor --require-all passed 8/8"
+
+step "mcpmap offline plan (zero target requests)"
+as mcpmap plan --scope mcpmap/scope.yaml --passive-fixture mcpmap/passive-fixture.json \
+  --now "$NOW" --save-inventory mcpmap-inventory.json --out text >mcpmap-plan.txt
+grep -q 'Requests: 0' mcpmap-plan.txt || fail "mcpmap plan sent requests"
+grep -q 'Candidates: 10' mcpmap-plan.txt || fail "mcpmap expected 10 candidates"
+grep -q 'Hosts: 2' mcpmap-plan.txt || fail "mcpmap expected 2 hosts"
+[ -s mcpmap-inventory.json ] || fail "mcpmap inventory missing"
+# The scope has active_probing: false, so --active must never probe.
+as mcpmap scan --scope mcpmap/scope.yaml --passive-fixture mcpmap/passive-fixture.json \
+  --active --plan-only --now "$NOW" >mcpmap-gate.txt
+grep -q 'Requests: 0' mcpmap-gate.txt || fail "mcpmap active gate emitted requests"
+ok "mcpmap plan: 2 hosts, 10 candidates, 0 requests; active gate held"
+
+step "agent-preflight check (offline, zero execution)"
+expect_exit 1 as agent-preflight check -path agent-preflight/risky -format text >ap-risky.txt
+grep -q 'mcp/plaintext-secret' ap-risky.txt || fail "agent-preflight missed plaintext secret"
+grep -q '4 finding(s): 1 error(s), 3 warning(s)' ap-risky.txt || fail "agent-preflight finding summary"
+as agent-preflight check -path agent-preflight/risky -format json -fail-on none -output ap.json
+grep -q '"rule_id": "mcp/plaintext-secret"' ap.json || fail "agent-preflight JSON report"
+as agent-preflight check -path agent-preflight/clean -format text >ap-clean.txt
+grep -q 'No findings.' ap-clean.txt || fail "agent-preflight flagged the clean config"
+ok "agent-preflight: risky = 1 error + 3 warnings, clean = 0 findings"
+
+step "preflight keycloak configuration"
+as preflight check -path keycloak -adapter keycloak -format text -fail-on none >preflight.txt
+grep -q 'keycloak/bootstrap-admin' preflight.txt || fail "preflight missed weak bootstrap admin"
+grep -q '1 finding(s): 0 error(s), 1 warning(s)' preflight.txt || fail "preflight finding summary"
+ok "preflight: weak Keycloak bootstrap password flagged"
+
+step "trustgate CI-to-cloud trust audit"
+expect_exit 2 as trustgate scan trustgate --repo acme/payments --context trustgate/context.json \
+  --now "$NOW" --out text >trustgate.txt
+grep -q 'TG-003' trustgate.txt || fail "trustgate missed TG-003"
+grep -q 'TG-010' trustgate.txt || fail "trustgate missed TG-010"
+grep -q 'findings=2 (critical=2' trustgate.txt || fail "trustgate expected 2 critical findings"
+ok "trustgate: fork-PR admin path found (TG-003, TG-010); exit 2 propagated"
+
+step "aig build, analyze and export"
+as aig build --mcpmap mcpmap-inventory.json --agent-preflight ap.json \
+  --generated-at "$NOW" -o snapshot.json 2>aig-build.txt
+grep -q '13 nodes, 2 edges' aig-build.txt || fail "aig build summary"
+as aig analyze snapshot.json --fail-on none --out text >aig.txt
+grep -q 'Nodes: 13' aig.txt || fail "aig analyze nodes"
+grep -q 'No identity risk paths found.' aig.txt || fail "aig analyze unexpected findings"
+as aig analyze "$SHARE/aig/examples/demo/snapshot.json" --fail-on none --out text >aig-demo.txt
+grep -q 'Findings: 22  (critical 13, high 6, medium 3, low 0)' aig-demo.txt || fail "aig demo findings"
+as aig export snapshot.json --format cypher --output snapshot.cypher
+[ -s snapshot.cypher ] || fail "aig Cypher export empty"
+ok "aig: built a 13-node snapshot from MCPMap + agent-preflight; demo snapshot = 22 findings"
+
+step "agentir collect and verify"
+as agentir collect --home "$SHARE/agentir/examples/demo/home" --case case-demo \
+  --now 2026-12-17T00:00:00Z >collect.txt
+grep -q 'Artifacts:      10' collect.txt || fail "agentir collect artifact count"
+as agentir verify case-demo >verify.txt
+grep -q 'OK: 10/10 artifacts verified; no unlisted evidence files' verify.txt || fail "agentir verify"
+ok "agentir: 10 artifacts hashed and verified"
+
+step "preflight-detect fixture replay"
+as preflight-detect test --rules "$SHARE/preflight-detect/rules" \
+  --fixtures "$SHARE/preflight-detect/fixtures" --out text >pd-test.txt
+grep -q 'All fixtures passed.' pd-test.txt || fail "preflight-detect fixture replay failed"
+expect_exit 2 as preflight-detect scan "$SHARE/preflight-detect/fixtures/attacks/claude-credential-exfil.jsonl" \
+  --rules "$SHARE/preflight-detect/rules" --fail-on high --out text >pd-attack.txt
+grep -q 'PD-008' pd-attack.txt || fail "preflight-detect missed PD-008"
+grep -q 'Findings: 4  (critical 1, high 3' pd-attack.txt || fail "preflight-detect attack finding count"
+as preflight-detect scan "$SHARE/preflight-detect/fixtures/benign/claude-dev-workflow.jsonl" \
+  --rules "$SHARE/preflight-detect/rules" --fail-on high --out text >pd-benign.txt
+grep -q 'No findings.' pd-benign.txt || fail "preflight-detect flagged a benign fixture"
+ok "preflight-detect: all fixtures pass; attack = 4 findings (exit 2); benign = 0"
+
+step "recipe: agentsec run catalog"
+as run catalog catalog.json mcpmap-inventory.json snapshot.json ap.json >recipe-catalog.out 2>recipe-catalog.log
+grep -q '\[1/2\] agentsec catalog import --catalog catalog.json mcpmap-inventory.json snapshot.json ap.json' recipe-catalog.log \
+  || fail "catalog recipe import step not printed"
+grep -q '\[2/2\] agentsec catalog stats --catalog catalog.json' recipe-catalog.log \
+  || fail "catalog recipe stats step not printed"
+grep -q 'Sources: 3' recipe-catalog.out || fail "catalog sources"
+grep -q 'Agents: 6' recipe-catalog.out || fail "catalog agents"
+grep -q 'MCP servers: 6' recipe-catalog.out || fail "catalog MCP servers"
+# Re-importing the same artifacts must be idempotent.
+as catalog import --catalog catalog.json mcpmap-inventory.json snapshot.json ap.json >/dev/null
+as catalog stats --catalog catalog.json >restats.txt
+grep -q 'Agents: 6' restats.txt || fail "catalog re-import changed agent count"
+grep -q 'MCP servers: 6' restats.txt || fail "catalog re-import changed MCP count"
+ok "catalog recipe: 3 sources merged into 6 agents + 6 MCP servers; re-import idempotent"
+
+step "recipe: agentsec run incident"
+as run incident case-demo --out-dir incident >recipe-incident.out 2>recipe-incident.log
+grep -q 'OK: 10/10 artifacts verified' recipe-incident.out || fail "incident verify output"
+grep -q '\[1/4\] agentsec agentir verify case-demo' recipe-incident.log || fail "incident step 1 not printed"
+grep -q '\[4/4\] agentsec agentir analyze case-demo --fail-on none --out ocsf --output incident/findings.ocsf.json' recipe-incident.log \
+  || fail "incident step 4 not printed"
+for f in incident/report.json incident/timeline.jsonl incident/findings.ocsf.json; do
+  [ -s "$f" ] || fail "incident recipe did not write $f"
+done
+ok "incident recipe: verify + JSON, JSONL timeline and OCSF findings written"
+
+step "AgentIR report replayed by preflight-detect"
+as preflight-detect scan incident/report.json --format agentir \
+  --rules "$SHARE/preflight-detect/rules" --fail-on none --out text >pd-replay.txt
+grep -q 'Events: 48' pd-replay.txt || fail "AgentIR replay event count"
+grep -q 'PD-008' pd-replay.txt || fail "AgentIR replay missed PD-008"
+grep -q 'Findings: 26  (critical 7, high 15, medium 4' pd-replay.txt || fail "AgentIR replay findings"
+ok "preflight-detect replayed the AgentIR report: 48 events, 26 findings"
+
+step "recipe: agentsec run validate-preflight"
+as run validate-preflight agent-preflight/clean catalog.json >recipe-vp.out 2>recipe-vp.log
+grep -q '\[1/2\] agentsec agent-preflight check -path agent-preflight/clean' recipe-vp.log \
+  || fail "validate-preflight step 1 not printed"
+grep -q 'No findings.' recipe-vp.out || fail "validate-preflight clean output"
+grep -q '\[2/2\] agentsec catalog stats --catalog catalog.json' recipe-vp.log \
+  || fail "validate-preflight step 2 not printed"
+grep -q 'Agents: 6' recipe-vp.out || fail "validate-preflight catalog stats"
+ok "validate-preflight recipe: clean agent config + existing catalog stats"
+
+step "exit codes and CLI errors"
+expect_exit 1 as not-a-tool 2>unknown.txt
+grep -q 'unknown command or tool' unknown.txt || fail "unknown tool message"
+# A copied agentsec with no sibling tools and an empty PATH reports missing tools.
+mkdir -p solo empty-bin
+cp "$AS" solo/
+SOLO="solo/$(basename "$AS")"
+set +e
+env AGENTSEC_BIN_DIR="$WORK/empty-bin" PATH="$WORK/empty-bin" "$SOLO" mcpmap doctor 2>missing.txt
+got=$?
+set -e
+[ "$got" -eq 1 ] || fail "missing tool exit code = $got, want 1"
+if ! grep -q 'not found (install it on PATH' missing.txt; then fail "missing tool message"; fi
+# --bin-dir works before the subcommand and after it.
+as --bin-dir "$(dirname "$AS")" version >/dev/null
+as tools --bin-dir "$(dirname "$AS")" >/dev/null
+ok "unknown tool + missing tool errors; --bin-dir accepted before and after the subcommand"
+
+printf '\nsmoke-test: PASS (%d checks)\n' "$PASS"

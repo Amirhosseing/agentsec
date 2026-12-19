@@ -1,0 +1,25 @@
+# Synthetic offline scope for the AgentSec quickstart.
+# demo.test is a reserved domain; active_probing is false and no probe traffic is sent.
+schema: mcpmap.scope/v1
+engagement: AGENTSEC-DEMO-2026
+authorization:
+  accepted: true
+  authorized_by: "Demo Security Lead"
+  valid_until: "2099-01-01"
+  contacts: ["security@demo.test"]
+  notes: "Synthetic fixture for the AgentSec quickstart; never probe real targets with this file."
+allowed_domains: ["demo.test"]
+allowed_cidrs: ["203.0.113.0/24"]
+allow_private_addresses: false
+active_probing: false
+seeds: ["demo.test"]
+limits:
+  requests_per_second: 2
+  max_requests_per_host: 6
+  max_total_requests: 50
+  timeout_seconds: 5
+  max_response_bytes: 65536
+passive:
+  ct: false
+  dns: false
+  ct_source: fixture

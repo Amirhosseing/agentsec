@@ -1,0 +1,22 @@
+name: pr-preview
+
+on:
+  pull_request_target:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/pr-admin
+          aws-region: us-east-1
+      - name: Sync preview site
+        run: aws s3 sync ./site s3://preview-bucket/

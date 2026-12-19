@@ -47,31 +47,27 @@ jobs:
           set -euo pipefail
           ./dist/bundle/agentsec tools | tee tools.txt
           grep -q "8/8 tools available" tools.txt
-          grep -q "MISSING" tools.txt && exit 1 || true
+          if grep -q "MISSING" tools.txt; then exit 1; fi
       - name: Aggregated doctor across all eight tools
         run: |
           set -euo pipefail
-          ./dist/bundle/agentsec doctor --require-all --json > doctor.json
-          python3 - <<'PY'
-          import json
-          d = json.load(open('doctor.json'))
-          assert d['ok'] is True and d['passed'] == 8 and d['failed'] == 0 and d['missing'] == 0, d
-          print('doctor passed for all 8 tools:', [t['name'] for t in d['tools']])
-          PY
           ./dist/bundle/agentsec doctor --require-all | tee doctor.txt
+          grep -q "passed=8 failed=0 missing=0 total=8" doctor.txt
           grep -q "status: OK" doctor.txt
-      - name: Passthrough smoke tests
+      - name: Offline end-to-end smoke test (8 tools, 3 recipes, synthetic fixtures)
+        run: bash scripts/smoke-test.sh dist/bundle
+      - name: Quickstart from the assembled bundle (as shipped in the archive)
         run: |
           set -euo pipefail
-          ./dist/bundle/agentsec version
-          ./dist/bundle/agentsec catalog --help > /dev/null
-          ./dist/bundle/agentsec mcpmap --help > /dev/null
-          ./dist/bundle/agentsec aig --help > /dev/null
+          bash dist/bundle/examples/quickstart.sh dist/bundle > quickstart.out
+          grep -q "quickstart: done" quickstart.out
+          test -s dist/bundle/docs/agentsec-architecture.svg
       - name: Upload bundle
         uses: actions/upload-artifact@v4
         with:
           name: agentsec-bundle-linux-amd64
           path: |
             dist/bundle/agentsec
-            doctor.json
+            doctor.txt
             tools.txt
+            quickstart.out

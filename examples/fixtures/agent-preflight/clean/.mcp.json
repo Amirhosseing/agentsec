@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "docs": {
+      "command": "npx",
+      "args": ["@example/docs-mcp@1.2.3"],
+      "env": {
+        "API_KEY": "${DOCS_API_KEY}"
+      }
+    },
+    "remote": {
+      "url": "https://mcp.demo.test/mcp",
+      "headers": {
+        "Authorization": "Bearer ${REMOTE_TOKEN}"
+      }
+    }
+  }
+}

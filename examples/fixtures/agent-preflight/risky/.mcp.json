@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "docs": {
+      "command": "npx",
+      "args": ["-y", "@example/docs-mcp"],
+      "env": {
+        "API_KEY": "sk-demo-literal-not-a-real-secret-0123456789"
+      }
+    },
+    "internal": {
+      "url": "http://mcp.demo.test/mcp"
+    }
+  }
+}

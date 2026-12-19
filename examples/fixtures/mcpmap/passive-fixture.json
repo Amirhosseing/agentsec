@@ -1,0 +1,14 @@
+{
+  "certificates": [
+    {"domain": "mcp.demo.test", "issuer": "CN=Demo CA", "not_before": "2026-01-01T00:00:00Z", "not_after": "2027-01-01T00:00:00Z"},
+    {"domain": "agents.demo.test", "issuer": "CN=Demo CA", "not_before": "2026-01-01T00:00:00Z", "not_after": "2027-01-01T00:00:00Z"},
+    {"domain": "*.demo.test", "issuer": "CN=Demo CA"},
+    {"domain": "out-of-scope.example", "issuer": "CN=Other"}
+  ],
+  "resolved": {
+    "mcp.demo.test": ["203.0.113.10"],
+    "agents.demo.test": ["203.0.113.11"],
+    "out-of-scope.example": ["198.51.100.20"]
+  },
+  "hostnames": ["unresolved.demo.test"]
+}

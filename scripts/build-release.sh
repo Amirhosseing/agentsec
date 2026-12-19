@@ -19,5 +19,10 @@ mkdir -p "$OUT_DIR"
 CGO_ENABLED=0 GOOS="$OS" GOARCH="$ARCH" go build -trimpath \
   -ldflags "-s -w -X ${VERSION_PKG}.Version=${VERSION} -X ${VERSION_PKG}.Commit=${COMMIT} -X ${VERSION_PKG}.Date=${DATE}" \
   -o "$OUT_DIR/agentsec${ext}" ./cmd/agentsec
-cp README.md LICENSE "$OUT_DIR/" 2>/dev/null || true
+# Ship docs and the runnable quickstart inside the bundle so the archive README
+# links and examples/quickstart.* work after extraction.
+cp README.md LICENSE "$OUT_DIR/"
+rm -rf "$OUT_DIR/docs" "$OUT_DIR/examples"
+cp -R docs "$OUT_DIR/docs"
+cp -R examples "$OUT_DIR/examples"
 echo "built agentsec ${VERSION} for ${OS}/${ARCH} -> $OUT_DIR/agentsec${ext}"
