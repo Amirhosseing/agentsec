@@ -28,7 +28,7 @@ First unified product release of the Agent Security Stack.
   - `agentsec run <recipe>` with built-in recipes:
     - `catalog <catalog.json> <artifact...>` → agent-catalog import + stats.
     - `incident <case-dir> --out-dir DIR` → agentir verify + analyze report.json / timeline.jsonl / findings.ocsf.json.
-    - `validate-preflight <path> [catalog.json]` → agent-preflight check + optional catalog stats.
+    - `validate-preflight <path> [catalog.json]` → agent-preflight check, plus catalog stats when a catalog path is given.
     - Each step prints the exact `agentsec ...` command line; no hidden flags or network access.
   - `agentsec version [--json]`, `agentsec help`.
 - **Bundle packaging**:
