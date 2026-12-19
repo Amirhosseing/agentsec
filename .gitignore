@@ -1,0 +1,21 @@
+# Build outputs
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+/bundle/
+/tools.txt
+/doctor.json
+/doctor.txt
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Local bundle logs
+/bundle-log.txt
+/doctor-real.txt

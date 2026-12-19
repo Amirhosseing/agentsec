@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Vet
+        run: go vet ./...
+      - name: Unit and CLI tests (fake helper binaries only; no network)
+        run: go test ./...
+
+  bundle-demo:
+    name: bundle all eight pinned tools and run the unified doctor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Build agentsec and download pinned tool release binaries
+        run: |
+          set -euo pipefail
+          bash scripts/build-release.sh
+          bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir dist/bundle
+          test -x dist/bundle/agentsec
+      - name: Unified tool discovery
+        run: |
+          set -euo pipefail
+          ./dist/bundle/agentsec tools | tee tools.txt
+          grep -q "8/8 tools available" tools.txt
+          grep -q "MISSING" tools.txt && exit 1 || true
+      - name: Aggregated doctor across all eight tools
+        run: |
+          set -euo pipefail
+          ./dist/bundle/agentsec doctor --require-all --json > doctor.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('doctor.json'))
+          assert d['ok'] is True and d['passed'] == 8 and d['failed'] == 0 and d['missing'] == 0, d
+          print('doctor passed for all 8 tools:', [t['name'] for t in d['tools']])
+          PY
+          ./dist/bundle/agentsec doctor --require-all | tee doctor.txt
+          grep -q "status: OK" doctor.txt
+      - name: Passthrough smoke tests
+        run: |
+          set -euo pipefail
+          ./dist/bundle/agentsec version
+          ./dist/bundle/agentsec catalog --help > /dev/null
+          ./dist/bundle/agentsec mcpmap --help > /dev/null
+          ./dist/bundle/agentsec aig --help > /dev/null
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentsec-bundle-linux-amd64
+          path: |
+            dist/bundle/agentsec
+            doctor.json
+            tools.txt

@@ -1,0 +1,81 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: bundle ${{ matrix.os }}/${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: amd64, ext: "", archive: tar.gz }
+          - { os: linux, arch: arm64, ext: "", archive: tar.gz }
+          - { os: darwin, arch: amd64, ext: "", archive: tar.gz }
+          - { os: darwin, arch: arm64, ext: "", archive: tar.gz }
+          - { os: windows, arch: amd64, ext: ".exe", archive: zip }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Test
+        run: go test ./...
+      - name: Build agentsec launcher
+        env:
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: bash scripts/build-release.sh
+      - name: Bundle pinned tool binaries
+        run: bash scripts/bundle-tools.sh --os "${{ matrix.os }}" --arch "${{ matrix.arch }}" --bundle-dir dist/bundle
+      - name: Package bundle
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="agentsec_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}"
+          cd dist
+          mv bundle "$NAME"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            python3 -c "import shutil; shutil.make_archive('${NAME}', 'zip', '.', '${NAME}')"
+          else
+            tar -czf "${NAME}.tar.gz" "${NAME}"
+          fi
+          ls -lh
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentsec-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  publish:
+    name: publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Generate checksums and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd assets
+          sha256sum *.tar.gz *.zip > checksums.txt
+          gh release create "${GITHUB_REF_NAME}" ./* \
+            --title "AgentSec ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag
