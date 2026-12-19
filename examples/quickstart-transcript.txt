@@ -1,7 +1,8 @@
-# AgentSec v0.1.0 quickstart transcript
+# AgentSec v0.2.0 quickstart transcript
 #
-# Captured from the published v0.1.0 Windows amd64 release bundle (offline
-# synthetic fixtures only) with:
+# Captured on Windows amd64 from a v0.2.0 bundle built by
+# scripts/build-release.sh + scripts/bundle-tools.sh (the same pinned tool
+# versions the release workflow uses) with:
 #
 #   bash examples/quickstart.sh <extracted-bundle>
 #
@@ -9,7 +10,7 @@
 # including the tool version lines, findings, file counts and exit codes.
 
 ### 1. Discover the bundled tools
-AgentSec 0.1.0 — 8/8 tools available
+AgentSec 0.2.0 — 8/8 tools available
 
   catalog           Agent Catalog            ok      <bundle>\agent-catalog.exe (bundled, agent-catalog 0.1.0 (commit dab867f, built 2026-12-18T18:52:47Z))
   mcpmap            MCPMap                   ok      <bundle>\mcpmap.exe (bundled, mcpmap 0.4.0 (commit 24db670, built 2026-12-18T18:09:21Z))
@@ -21,7 +22,7 @@ AgentSec 0.1.0 — 8/8 tools available
   preflight         Preflight                ok      <bundle>\preflight.exe (bundled, preflight 0.5.1)
 
 ### 2. Run every tool's offline doctor self-test
-AgentSec doctor 0.1.0
+AgentSec doctor 0.2.0
 
   catalog           OK       <bundle>\agent-catalog.exe (bundled)
   mcpmap            OK       <bundle>\mcpmap.exe (bundled)
@@ -147,7 +148,7 @@ Internet-exposed entries: 0
 Agents by source: agent-preflight=1, aig=1, mcpmap=4
 MCP servers by source: aig=4, mcpmap=2
 Skills by source: -
-Updated: 2026-12-19T06:57:56Z
+Updated: 2026-12-19T07:45:16Z
 
 ### 9. agentir: collect the synthetic demo home, then run the incident recipe
 Case collected: case-demo
@@ -246,6 +247,6 @@ Internet-exposed entries: 0
 Agents by source: agent-preflight=1, aig=1, mcpmap=4
 MCP servers by source: aig=4, mcpmap=2
 Skills by source: -
-Updated: 2026-12-19T06:57:56Z
+Updated: 2026-12-19T07:45:16Z
 
 quickstart: done

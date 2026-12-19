@@ -24,6 +24,7 @@ Usage:
   agentsec doctor [--json] [--require-all]
                                      Run every available tool's offline doctor self-test
   agentsec run <recipe> [args...]    Run a documented multi-tool recipe (use --help to list)
+  agentsec mcp serve [flags]         Serve the stack as an MCP server (stdio or Streamable HTTP)
   agentsec version [--json]
   agentsec help
 
@@ -107,6 +108,8 @@ func runWith(args []string, env cliEnv) int {
 		return cmdDoctor(env, opts, rest)
 	case "run":
 		return cmdRun(env, opts, rest)
+	case "mcp":
+		return cmdMCP(env, opts, rest)
 	}
 	tool, ok := toolset.Lookup(head)
 	if !ok {

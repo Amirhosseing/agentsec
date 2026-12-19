@@ -13,6 +13,36 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Shell completion (`agentsec completions bash|zsh|fish|powershell`).
 - Windows arm64 bundle when all tools publish that asset.
 
+## [0.2.0] - 2026-12-19
+
+AgentSec can now be used by AI-agent runtimes directly: a built-in MCP server plus integration guides for Hermes Agent, OpenClaw, NanoClaw and Open WebUI.
+
+### Added
+
+- **`agentsec mcp serve` — built-in Model Context Protocol server** (`internal/mcpserver`, zero third-party dependencies):
+  - **Transports:** stdio (default; newline-delimited JSON-RPC 2.0) and Streamable HTTP (`--http 127.0.0.1:8765`, single `/mcp` endpoint: POST JSON-RPC, notifications get `202`, `DELETE` → `204`, `GET` → `405` because no GET SSE stream is opened).
+  - **Five allowlisted MCP tools:** `agentsec_tools` (resolved tools, paths, sources, versions), `agentsec_doctor` (offline self-tests with `agentsec.doctor/v1` JSON report), `agentsec_validate_preflight` (agent-preflight check + optional catalog stats), `agentsec_run_catalog` (merge artifacts into a catalog JSON file), `agentsec_run_incident` (AgentIR verify + JSON/JSONL/OCSF reports). Results end with `[agentsec exit code: N]`; findings are normal results, setup errors are `isError: true`. There is no generic "run command" tool.
+  - **Workspace confinement:** every path argument must be relative to `--workspace` (default: process working directory). Absolute paths, drive prefixes, `..` traversal, and symlinks resolving outside the workspace are rejected before any tool runs. Recipes pass absolute, verified paths and run child processes with the workspace as cwd.
+  - **HTTP safeguards:** non-loopback `--http` addresses require `--token` / `AGENTSEC_MCP_TOKEN` (refused otherwise); bearer tokens are compared in constant time; requests with a non-loopback `Origin` header get `403`; 1 MiB body cap; read/write/idle timeouts; graceful shutdown on SIGINT/SIGTERM. `GET` is not an SSE endpoint.
+  - **Flags:** `--stdio`, `--http ADDR`, `--workspace DIR`, `--token TOKEN`, `--timeout DUR` (default 2m per tool call), `--bin-dir DIR`. `agentsec mcp help` documents the tools and safety model.
+  - **Protocol:** `initialize` echoes the client's requested protocol version and advertises only the `tools` capability. Tested against the official Python MCP SDK `mcp` 2.4.0 over stdio and Streamable HTTP (protocol `2025-11-25`) and with the stdlib-only smoke script over `2025-06-18`.
+- **Integrations (`integrations/`)**:
+  - [`integrations/README.md`](integrations/README.md) — platform matrix, tool list, safety boundary and compatibility notes.
+  - [`integrations/skills/agentsec/SKILL.md`](integrations/skills/agentsec/SKILL.md) — AgentSkills-compatible skill for CLI-driven use (Hermes, OpenClaw, Claude Code-style harnesses).
+  - **Hermes Agent:** `integrations/hermes/README.md` + `config.snippet.yaml` (`mcp_servers.agentsec` stdio entry for `~/.hermes/config.yaml`).
+  - **OpenClaw:** `integrations/openclaw/README.md` + `config.snippet.json5` (`mcp.servers.agentsec` stdio entry for `~/.openclaw/openclaw.json`, `toolFilter`, `openclaw mcp doctor --probe`).
+  - **NanoClaw:** `integrations/nanoclaw/README.md` — host Streamable HTTP bridge with `ncl groups config add-mcp-server --url http://host.docker.internal:8765/mcp --headers ...`, or a Linux bundle mounted for stdio inside the agent container.
+  - **Open WebUI:** `integrations/openwebui/README.md` — MCP tool server (type MCP, URL `http://127.0.0.1:8765/mcp`, bearer token).
+  - Bundles now ship `integrations/` alongside `docs/` and `examples/`.
+- **MCP smoke test:** `scripts/mcp-smoke-test.py <bundle>` — stdlib-only, 18 checks over stdio and Streamable HTTP against the real bundle: handshake, tools/list, all five tools (tools, doctor 8/8, validate-preflight clean + risky findings, workspace escape rejection, catalog import, incident verify/report), HTTP 401/403/202/405/204 behavior. Wired into the CI `bundle-demo` job.
+- **Toolset helpers:** `toolset.CaptureContext` (working directory + context cancellation, exit 124 on timeout/cancel) and `toolset.VersionOutputContext` (5s per version probe), with tests.
+- **Tests:** `internal/mcpserver` covers JSON-RPC edge cases, tool schemas, tools/doctor/report behavior, recipe execution and path args, workspace/symlink escape rejection for existing inputs and outputs, HTTP auth/origin/content-type/body-limit/methods, loopback address detection, stdio framing, and `ServeHTTP` shutdown. `cmd/agentsec` covers MCP CLI flag validation and a stdio round-trip with no tools installed.
+
+### Changed
+
+- Version bumped to **0.2.0**.
+- `agentsec help` lists `agentsec mcp serve`.
+
 ## [0.1.0] - 2026-12-19
 
 First unified product release of the Agent Security Stack.
@@ -53,5 +83,6 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.1.0

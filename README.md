@@ -26,6 +26,8 @@ Each subcommand passes arguments, stdin/stdout/stderr and the exit code straight
 
 > AgentSec is a distribution + workflow layer, not a rewrite: the individual repositories remain authoritative for their rules, tests and releases. Each release of AgentSec bundles pinned versions of all eight tools for Linux/macOS/Windows.
 
+Agents can use the bundle directly too: **`agentsec mcp serve`** exposes five allowlisted AgentSec tools over the Model Context Protocol (stdio or Streamable HTTP) for **Hermes Agent, OpenClaw, NanoClaw and Open WebUI** — see [Use from agent runtimes](#use-from-agent-runtimes-hermes-openclaw-nanoclaw-and-open-webui).
+
 ---
 
 ## Install
@@ -35,7 +37,7 @@ Each subcommand passes arguments, stdin/stdout/stderr and the exit code straight
 Download the archive for your OS/arch from [Releases](https://github.com/Amirhosseing/agentsec/releases), extract it, and put the directory on `PATH`. The archive contains `agentsec` plus every tool binary next to it:
 
 ```text
-agentsec_0.1.0_linux_amd64/
+agentsec_0.2.0_linux_amd64/
   agentsec
   mcpmap
   aig
@@ -55,9 +57,10 @@ agentsec_0.1.0_linux_amd64/
     quickstart.ps1
     quickstart-transcript.txt
     fixtures/...
+  integrations/               # MCP + skill guides and snippets for Hermes, OpenClaw, NanoClaw, Open WebUI
 ```
 
-`share/` carries the synthetic demo/rules/fixtures from the pinned source tags (aig, agentir, preflight-detect) so every tool's offline `doctor` runs from any working directory, even though those repositories' own release archives do not include them. `docs/` and `examples/` make the architecture diagram and the runnable quickstart self-contained inside the archive.
+`share/` carries the synthetic demo/rules/fixtures from the pinned source tags (aig, agentir, preflight-detect) so every tool's offline `doctor` runs from any working directory, even though those repositories' own release archives do not include them. `docs/`, `examples/` and `integrations/` make the architecture diagram, the runnable quickstart and the agent-runtime integration guides self-contained inside the archive.
 
 ```sh
 ./agentsec doctor        # run every bundled tool's offline self-test
@@ -86,14 +89,14 @@ AGENTSEC_BIN_DIR=/path/to/bin ./bin/agentsec tools
 
 ## Real example: one offline run through every tool
 
-Every command below was run through the **published `v0.1.0` Windows amd64 release bundle**; the full captured terminal session is in [`examples/quickstart-transcript.txt`](examples/quickstart-transcript.txt) (251 lines, unedited output with the bundle path shown as `<bundle>`). The demo is fully offline and uses only synthetic fixtures in [`examples/fixtures/`](examples/fixtures) (the reserved `demo.test` domain and `acme/payments`) plus the bundle's own `share/` data. Run it yourself:
+Every command below was run through the **`v0.2.0` Windows amd64 bundle** (built with `scripts/build-release.sh` + `scripts/bundle-tools.sh` from the same pinned tool versions as the release); the full captured terminal session is in [`examples/quickstart-transcript.txt`](examples/quickstart-transcript.txt) (252 lines, unedited output with the bundle path shown as `<bundle>`). The demo is fully offline and uses only synthetic fixtures in [`examples/fixtures/`](examples/fixtures) (the reserved `demo.test` domain and `acme/payments`) plus the bundle's own `share/` data. Run it yourself:
 
 ```sh
 # Linux / macOS / Git Bash — pass the extracted bundle directory
-bash examples/quickstart.sh ./agentsec_0.1.0_linux_amd64
+bash examples/quickstart.sh ./agentsec_0.2.0_linux_amd64
 
 # Windows PowerShell
-.\examples\quickstart.ps1 -BundleDir .\agentsec_0.1.0_windows_amd64
+.\examples\quickstart.ps1 -BundleDir .\agentsec_0.2.0_windows_amd64
 ```
 
 The same flow is asserted end-to-end by [`scripts/smoke-test.sh`](scripts/smoke-test.sh) — 14 checks covering all eight tools, all three recipes, expected non-zero exit codes and CLI errors — and runs in CI on every push against the freshly downloaded bundle.
@@ -118,7 +121,7 @@ The same flow is asserted end-to-end by [`scripts/smoke-test.sh`](scripts/smoke-
 
 ```text
 $ agentsec tools
-AgentSec 0.1.0 — 8/8 tools available
+AgentSec 0.2.0 — 8/8 tools available
 
   catalog           Agent Catalog            ok      <bundle>\agent-catalog.exe (bundled, agent-catalog 0.1.0 (commit dab867f, built 2026-12-18T18:52:47Z))
   mcpmap            MCPMap                   ok      <bundle>\mcpmap.exe (bundled, mcpmap 0.4.0 (commit 24db670, built 2026-12-18T18:09:21Z))
@@ -126,7 +129,7 @@ AgentSec 0.1.0 — 8/8 tools available
   preflight         Preflight                ok      <bundle>\preflight.exe (bundled, preflight 0.5.1)
 
 $ agentsec doctor --require-all
-AgentSec doctor 0.1.0
+AgentSec doctor 0.2.0
 
   catalog           OK       <bundle>\agent-catalog.exe (bundled)
   ...
@@ -249,6 +252,7 @@ The **Windows PowerShell** run (`examples\quickstart.ps1 -BundleDir <bundle>`) c
 | `agentsec tools [--json] [--bin-dir DIR]` | List the tools AgentSec manages, with resolved binary path/source/version |
 | `agentsec doctor [--json] [--require-all] [--bin-dir DIR]` | Run each available tool's `doctor` self-test and aggregate results |
 | `agentsec run <recipe> [args...] [--out-dir DIR] [--bin-dir DIR]` | Run a documented cross-tool recipe (see below) |
+| `agentsec mcp serve [--http ADDR] [--workspace DIR] [--token TOKEN]` | Serve five allowlisted tools as an MCP server over stdio (default) or Streamable HTTP |
 | `agentsec version [--json]` | Print AgentSec version |
 | `agentsec help` | Usage |
 
@@ -293,6 +297,54 @@ Recipes are built-in, documented multi-tool workflows (no hidden network access;
 
 Recipes are intentionally thin: each step invokes the same passthrough runner, so exit codes and output are exactly those of the underlying tools. New recipes are added as cross-tool workflows mature (e.g., `mcpmap → aig build --mcpmap → agent-catalog import`).
 
+### `agentsec mcp serve`
+
+AgentSec can run as a Model Context Protocol server so an AI agent can call it with typed tools instead of shell commands. Zero third-party dependencies; one fixed allowlist of five tools:
+
+| MCP tool | Wraps | Writes? |
+|---|---|---|
+| `agentsec_tools` | `agentsec tools` data: resolved path, source, version for all eight tools | No |
+| `agentsec_doctor` | `agentsec doctor` self-tests, returned as `agentsec.doctor/v1` JSON | No |
+| `agentsec_validate_preflight` | `agentsec run validate-preflight <path> [catalog.json]` | No |
+| `agentsec_run_catalog` | `agentsec run catalog <catalog.json> <artifact...>` | Only the catalog JSON file |
+| `agentsec_run_incident` | `agentsec run incident <case-dir> --out-dir <dir>` | Only `report.json`, `timeline.jsonl`, `findings.ocsf.json` inside `out_dir` |
+
+```sh
+# stdio transport (Hermes Agent, OpenClaw, any stdio MCP client)
+agentsec mcp serve --workspace /path/to/projects
+
+# Streamable HTTP transport at /mcp (Open WebUI, NanoClaw host bridge, remote clients)
+export AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)"
+agentsec mcp serve --http 127.0.0.1:8765 --token "$AGENTSEC_MCP_TOKEN" --workspace /srv/agent-workspace
+```
+
+Safety boundary:
+
+- **Workspace confinement.** Tool paths must be relative to `--workspace` (default: current directory). Absolute paths, drive prefixes (`C:`), `..` traversal and symlinks resolving outside the workspace are rejected before any tool runs. There is no generic "run any command" MCP tool, and the server never uses a shell.
+- **HTTP fails closed.** `--http` defaults to loopback; a non-loopback listen without `--token` / `AGENTSEC_MCP_TOKEN` is refused at startup. Tokens are compared in constant time, browser requests with a non-loopback `Origin` get `403`, request bodies are capped at 1 MiB, and there are read/write/idle timeouts. `GET /mcp` returns `405` (no server-to-client SSE stream); `DELETE` returns `204`.
+- **Results are explicit.** Every tool result ends with `[agentsec exit code: N]`. Security findings are successful results (`isError: false`), while missing tools, invalid paths and failed imports return `isError: true` with a readable message. Tool call timeout defaults to `2m` (`--timeout`).
+- **MCP protocol.** JSON-RPC 2.0: `initialize` (echoes the client's protocol version, advertises only `tools`), `ping`, `tools/list`, `tools/call`, and notifications (`202` with no body over HTTP, no reply over stdio). Tool output may quote untrusted scanned files; server `instructions` tell agents to treat it as data.
+
+Full platform setup and snippets: [`integrations/README.md`](integrations/README.md).
+
+---
+
+## Use from agent runtimes: Hermes, OpenClaw, NanoClaw and Open WebUI
+
+All four runtimes support MCP, so the same `agentsec mcp serve` process works with each — only the connection differs:
+
+| Runtime | Transport to use | Entry point | Guide |
+|---|---|---|---|
+| **Hermes Agent** | stdio | `mcp_servers.agentsec` in `~/.hermes/config.yaml` (`command: /opt/agentsec/agentsec`, `args: ["mcp","serve","--workspace","..."]`) | [`integrations/hermes/`](integrations/hermes/README.md) |
+| **OpenClaw** | stdio | `mcp.servers.agentsec` in `~/.openclaw/openclaw.json` (or Control UI → Settings → MCP); `openclaw mcp doctor agentsec --probe` | [`integrations/openclaw/`](integrations/openclaw/README.md) |
+| **NanoClaw** | Streamable HTTP (host bridge) or stdio inside the container | `ncl groups config add-mcp-server --id <group-id> --name agentsec --url http://host.docker.internal:8765/mcp --headers '{"Authorization":"Bearer <token>"}'`, then `ncl groups restart` | [`integrations/nanoclaw/`](integrations/nanoclaw/README.md) |
+| **Open WebUI** | Streamable HTTP | Add Tool Server dialog → type **MCP**, URL `http://127.0.0.1:8765/mcp`, Bearer token | [`integrations/openwebui/`](integrations/openwebui/README.md) |
+
+- **CLI + skill route:** runtimes with shell/exec tools (Hermes, OpenClaw, NanoClaw harnesses) can also run `agentsec ...` directly. [`integrations/skills/agentsec/SKILL.md`](integrations/skills/agentsec/SKILL.md) is an AgentSkills-compatible skill that teaches an agent the safe commands, exit codes and authorization rules; copy it into `~/.hermes/skills/` or `<openclaw workspace>/skills/`.
+- **Compatibility status:** the MCP server is verified against the official Python MCP SDK (`mcp` 2.4.0) over stdio and Streamable HTTP (protocol `2025-11-25`; the same Streamable HTTP client Open WebUI uses), plus the 18-check offline `scripts/mcp-smoke-test.py` in CI. The platform snippets follow the projects' current docs; installing each platform itself was not part of AgentSec's test suite, so verify with the platform's own diagnostics after editing config.
+- **Tool policies still apply:** connecting AgentSec does not bypass Hermes, OpenClaw, NanoClaw or Open WebUI tool permissions, approvals or sandboxes.
+- **Not yet native (honest limits):** `agentir collect` parses Claude Code, Codex, OpenCode, Gemini CLI, Cursor and Copilot artifacts; it does not yet have dedicated parsers for Hermes/OpenClaw/NanoClaw session formats. `preflight-detect` accepts AgentIR reports, OTLP JSON, Claude/Codex/OpenCode/generic telemetry and OCSF output — generic events work for these runtimes, but vendor-specific telemetry mappings are future work. `agent-preflight` checks standard MCP configs (`.mcp.json`, etc.); runtime-specific config schemas for these four platforms are not yet dedicated rules.
+
 ---
 
 ## Why an umbrella CLI instead of a monorepo rewrite?
@@ -324,28 +376,32 @@ go run ./cmd/agentsec doctor  # with tools on PATH / AGENTSEC_BIN_DIR
 
 ### Testing a real bundle
 
-There are two layers of tests:
+There are three layers of tests:
 
-1. **`go test ./...`** — fast unit/CLI tests in `cmd/agentsec` and `internal/...`. Fake tool binaries are compiled from tiny Go programs into temp dirs, so no shell scripts are needed and the suite runs on Linux, macOS and Windows. They cover tool lookup/aliases, binary resolution precedence (bin-dir → bundled → PATH, `.exe` naming), doctor aggregation and `--require-all`, passthrough args/stdin/exit codes, recipes (success, missing tool, optional step, failing step), share-data doctor arguments, and error paths.
+1. **`go test ./...`** — unit/CLI tests in `cmd/agentsec` and `internal/...`. Fake tool binaries are compiled from tiny Go programs into temp dirs, so no shell scripts are needed and the suite runs on Linux, macOS and Windows. They cover tool lookup/aliases, binary resolution precedence (bin-dir → bundled → PATH, `.exe` naming), doctor aggregation and `--require-all`, passthrough args/stdin/exit codes, recipes (success, missing tool, optional step, failing step), share-data doctor arguments, context timeouts, and error paths. `internal/mcpserver` covers the MCP server: JSON-RPC edge cases, tool schemas, all five tools, workspace + symlink escape rejection for inputs and outputs, HTTP auth/origin/content-type/body-limit/method handling, loopback detection and stdio framing.
 2. **`bash scripts/smoke-test.sh <bundle-dir>`** — an offline end-to-end test against a real extracted bundle (the release archive or `dist/bundle`). It needs only the bundle + `examples/fixtures` and asserts **14 checks**: `tools --json` shows 8/8, `doctor --require-all --json` passes 8/8, then every tool is invoked through `agentsec` (mcpmap plan + active-gate, agent-preflight risky/clean, preflight keycloak, trustgate, aig build/analyze/export, agentir collect/verify, preflight-detect test/attack/benign), all three recipes (`run catalog` incl. idempotent re-import, `run incident`, `run validate-preflight`), AgentIR→preflight-detect replay, expected exit codes (1, 2, 0), unknown/missing tool errors and `--bin-dir` placement.
+3. **`python3 scripts/mcp-smoke-test.py <bundle-dir>`** — stdlib-only, offline **18-check** test of `agentsec mcp serve` against the real bundle: MCP handshake and `tools/list` over stdio and Streamable HTTP, `agentsec_tools` (8/8), `agentsec_doctor --require_all` (8/8 ok), `agentsec_validate_preflight` on clean and risky configs (exit 0 and findings with exit 1), workspace escape rejection, `agentsec_run_catalog` writing `catalog.json`, `agentsec_run_incident` verifying a real demo case and writing JSON/JSONL/OCSF, HTTP `401` without/with wrong token, `403` for a non-loopback `Origin`, `202` for notifications, `405` for `GET` and `204` for `DELETE`. The same server was also verified with the official Python MCP SDK (`mcp` 2.4.0) over both transports.
 
-CI runs the smoke test in its `bundle-demo` job on every push and pull request; locally:
+CI runs both bundle tests in its `bundle-demo` job on every push and pull request; locally:
 
 ```sh
 bash scripts/build-release.sh
 bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir dist/bundle
 bash scripts/smoke-test.sh dist/bundle
+python3 scripts/mcp-smoke-test.py dist/bundle
 ```
 
 Repo layout:
 
 ```text
-cmd/agentsec/           # CLI, passthrough, doctor, tools, recipes
-internal/toolset/       # tool registry + binary resolution + execution
+cmd/agentsec/           # CLI, passthrough, doctor, tools, recipes, mcp serve
+internal/toolset/       # tool registry + binary resolution + execution (context-aware capture)
 internal/recipes/       # built-in recipe definitions and execution
-scripts/                # build-release.sh, bundle-tools.sh, smoke-test.sh
+internal/mcpserver/     # MCP server: stdio + Streamable HTTP, tools, workspace confinement, auth/origin checks
+scripts/                # build-release.sh, bundle-tools.sh, smoke-test.sh, mcp-smoke-test.py
 examples/               # quickstart.sh/.ps1, fixtures/, captured quickstart-transcript.txt
 docs/                   # agentsec-architecture.svg (README diagram)
+integrations/           # Hermes, OpenClaw, NanoClaw, Open WebUI guides + snippets; skills/agentsec/SKILL.md
 tools.lock              # pinned tool versions bundled by each release
 ```
 
@@ -355,10 +411,11 @@ tools.lock              # pinned tool versions bundled by each release
 
 ```sh
 # build the launcher and assemble a bundle for linux/amd64 from pinned releases
-bash scripts/build-release.sh                 # -> dist/bundle/agentsec (+ README, LICENSE, docs/, examples/)
+bash scripts/build-release.sh                 # -> dist/bundle/agentsec (+ README, LICENSE, docs/, examples/, integrations/)
 bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir dist/bundle
 dist/bundle/agentsec doctor --require-all
 bash scripts/smoke-test.sh dist/bundle        # 14-check offline end-to-end test
+python3 scripts/mcp-smoke-test.py dist/bundle # 18-check MCP stdio + HTTP test
 ```
 
 `bundle-tools.sh` downloads from GitHub Releases publicly (no credentials needed); `agentsec` itself never downloads anything at runtime. The release workflow builds five bundles: linux/darwin amd64 + arm64 and windows/amd64. `--lock FILE` can point at an alternative lock file.
@@ -369,8 +426,11 @@ bash scripts/smoke-test.sh dist/bundle        # 14-check offline end-to-end test
 - `agentsec doctor` runs each tool's existing self-test. Cross-tool behavior is covered by `scripts/smoke-test.sh` (every tool invoked through the bundle plus all recipes, on synthetic fixtures) rather than by reimplementing tool checks in AgentSec. Bundle packaging supplies the `share/` demo/rules/fixtures the self-tests need; for tools found elsewhere on `PATH`, the tools' default repo-relative paths are used (run `doctor` from the tool repo or point its flags manually).
 - The quickstart and smoke test are offline synthetic demos, not real-target assessments: `mcpmap` never sends probe traffic there (`active_probing: false`, zero requests), and trustgate/agent-preflight/preflight findings come from committed synthetic fixtures.
 - `run` recipes are thin orchestrations only; they never hide flags or bypass a tool's authorization gate (e.g., `mcpmap` active mode still needs `--active` plus an authorized scope with `active_probing: true`).
+- The MCP server is an allowlisted, offline tool surface with path confinement — **not an OS sandbox**. Tools run with the privileges of the `agentsec` process, and workspace checks are path-based (best-effort against concurrent local filesystem races). For untrusted agents, run it under a dedicated OS user or container and keep the workspace narrow.
+- The HTTP MCP transport serves plain HTTP with bearer-token auth; it does not terminate TLS. Keep it on loopback or a private container/host network, or put a TLS reverse proxy in front. The token and any workspace contents are visible to anyone who can reach the port.
+- Integration guides target the upstream projects' `main` branches as of December 2026; AgentSec's side is tested (Go tests, MCP smoke test, Python MCP SDK), while each platform's own install/onboarding was not executed in AgentSec CI. Platform-specific telemetry/session parsers for Hermes, OpenClaw, NanoClaw and Open WebUI are not yet implemented in `agentir`/`preflight-detect`; use generic events, OTLP or AgentIR input in the meantime.
 - Cross-platform bundle builds cover linux/darwin (amd64/arm64) and windows/amd64.
-- Roadmap: a single-binary Go workspace build, `agentsec init` workspace scaffolding, recipe expansion (MCPMap → AIG → catalog pipeline, AgentIR → Preflight Detect replay), and signed bundle metadata/SBOM.
+- Roadmap: a single-binary Go workspace build, `agentsec init` workspace scaffolding, additional recipes (MCPMap → AIG → catalog pipeline, AgentIR → Preflight Detect replay), native harness parsers for agent gateways and WebUI/agent chats, and signed bundle metadata/SBOM.
 
 ## License
 

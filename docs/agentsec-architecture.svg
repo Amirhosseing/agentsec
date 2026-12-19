@@ -42,8 +42,12 @@
 
     <!-- Header pills -->
     <g>
+      <rect x="880" y="46" width="90" height="26" rx="13" fill="#12233d" stroke="#2b4a75"/>
+      <circle cx="895" cy="59" r="3.2" fill="#38bdf8"/>
+      <text x="904" y="63" font-size="11" fill="#cbd5e1">MCP server</text>
+
       <rect x="982" y="46" width="66" height="26" rx="13" fill="#12233d" stroke="#2b4a75"/>
-      <text x="1015" y="63" text-anchor="middle" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#7dd3fc">v0.1.0</text>
+      <text x="1015" y="63" text-anchor="middle" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#7dd3fc">v0.2.0</text>
 
       <rect x="1056" y="46" width="84" height="26" rx="13" fill="#12233d" stroke="#2b4a75"/>
       <circle cx="1071" cy="59" r="3.2" fill="#34d399"/>
@@ -379,7 +383,7 @@
   <!-- Footer -->
   <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
     <line x1="56" y1="696" x2="1224" y2="696" stroke="#1e3355"/>
-    <text x="56" y="720" font-size="11" fill="#64748b">No shell · args, stdio and exit codes passed through · offline by default · Apache-2.0</text>
+    <text x="56" y="720" font-size="11" fill="#64748b">No shell · args, stdio and exit codes passed through · offline by default · MCP server for agent runtimes · Apache-2.0</text>
     <text x="1224" y="720" text-anchor="end" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#7dd3fc">github.com/Amirhosseing/agentsec</text>
   </g>
 </svg>

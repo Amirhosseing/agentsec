@@ -56,6 +56,8 @@ jobs:
           grep -q "status: OK" doctor.txt
       - name: Offline end-to-end smoke test (8 tools, 3 recipes, synthetic fixtures)
         run: bash scripts/smoke-test.sh dist/bundle
+      - name: MCP server smoke test (stdio + Streamable HTTP, 18 checks)
+        run: python3 scripts/mcp-smoke-test.py dist/bundle
       - name: Quickstart from the assembled bundle (as shipped in the archive)
         run: |
           set -euo pipefail

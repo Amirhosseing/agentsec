@@ -1,0 +1,21 @@
+# Merge this block into Hermes Agent's config.yaml
+#   Linux/macOS: ~/.hermes/config.yaml
+#   Windows:     %LOCALAPPDATA%\hermes\config.yaml
+# Hermes maps Claude Code's top-level "mcpServers" to "mcp_servers".
+mcp_servers:
+  agentsec:
+    # Use an absolute path to the extracted release bundle's agentsec binary.
+    # Linux/macOS example: /opt/agentsec/agentsec
+    # Windows example:     C:\Tools\agentsec\agentsec.exe
+    command: "/opt/agentsec/agentsec"
+    # --workspace is the only directory the MCP tools may read or write.
+    args: ["mcp", "serve", "--workspace", "/home/me/projects"]
+    enabled: true
+    timeout: 180
+    tools:
+      include:
+        - agentsec_tools
+        - agentsec_doctor
+        - agentsec_validate_preflight
+        - agentsec_run_catalog
+        - agentsec_run_incident

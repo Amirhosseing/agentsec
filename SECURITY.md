@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.1.x | Yes (alpha) |
-| < 0.1 | No |
+| 0.2.x | Yes (alpha) |
+| < 0.2 | No |
 
 AgentSec is alpha software. Fixes are applied to the latest release and `main`.
 
@@ -20,7 +20,7 @@ Include:
 - Affected version/commit and OS.
 - Vulnerability description and impact.
 - Minimal reproduction using fake helper binaries, synthetic paths and temp directories (no real inventories, configs, credentials or customer data).
-- Whether the issue affects tool resolution, passthrough/argument handling, recipe execution, doctor aggregation, bundle packaging, release checksums or CI.
+- Whether the issue affects tool resolution, passthrough/argument handling, recipe execution, doctor aggregation, bundle packaging, release checksums, CI, or the MCP server (`agentsec mcp serve`).
 
 You can expect acknowledgment within a few days and a coordinated disclosure timeline after triage.
 
@@ -32,12 +32,19 @@ You can expect acknowledgment within a few days and a coordinated disclosure tim
 - `doctor` marking failures as OK or skipping required tools with `--require-all`.
 - Bundle assembly errors: wrong/missing binaries, checksum mismatches, release workflow supply-chain issues.
 - Denial of service or panics from malformed CLI args/JSON outputs of child tools.
+- **MCP server (`agentsec mcp serve`)**:
+  - Workspace escape: any tool argument that reads or writes outside `--workspace` (absolute paths, drive/UNC prefixes, `..` traversal, symlink tricks for inputs, outputs or parent directories, mixed path separators).
+  - Injecting extra flags or shell syntax through tool arguments; any path that leads to a shell instead of direct `exec` argument arrays.
+  - HTTP auth/origin bypass: accessing `/mcp` without the configured bearer token, token comparison leaks, accepting non-loopback `Origin` headers, starting a non-loopback listener without a token, or bypassing the 1 MiB body cap / method restrictions.
+  - MCP protocol issues: stdout pollution on stdio, missing `isError` on failed operations, a tool that reports findings as transport/setup errors or vice versa, or crashes/hangs from malformed JSON-RPC.
+  - Exposing a tool outside the five documented names or turning `agentsec_*` tools into arbitrary command execution.
 
 ## Out of scope
 
 - Vulnerabilities in the individual tools themselves (report to that tool's repository).
-- Documented limitations (launcher rather than code merge; pinned versions; no signed bundle metadata yet; missing Windows arm64 bundle).
-- Attacks requiring the operator to intentionally set `AGENTSEC_BIN_DIR` to an attacker-controlled directory.
+- Vulnerabilities in third-party agent runtimes (Hermes, OpenClaw, NanoClaw, Open WebUI) or their MCP clients; report those upstream.
+- Documented limitations (launcher rather than code merge; pinned versions; no signed bundle metadata yet; missing Windows arm64 bundle; MCP server is an allowlisted tool surface with path confinement, not an OS sandbox; HTTP transport has no built-in TLS; no platform-specific telemetry parsers for those four runtimes yet).
+- Attacks requiring the operator to intentionally set `AGENTSEC_BIN_DIR` to an attacker-controlled directory, bind the MCP HTTP server to an untrusted network without a token/TLS/firewall, or point `--workspace` at a directory they do not trust the agent to read or modify.
 
 ## Safe harbor
 

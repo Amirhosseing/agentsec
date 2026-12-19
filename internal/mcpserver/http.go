@@ -1,0 +1,162 @@
+package mcpserver
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// maxBodyBytes caps one Streamable HTTP JSON-RPC request body. Tool arguments
+// are only short paths and booleans, so 1 MiB is generous.
+const maxBodyBytes = 1 << 20
+
+// IsLoopbackListen reports whether a listen address only accepts loopback
+// connections. Empty hosts (all interfaces), 0.0.0.0 and hostnames other than
+// localhost require authentication.
+func IsLoopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil || host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// HTTPHandler returns the Streamable HTTP MCP handler. It serves exactly one
+// endpoint, /mcp:
+//
+//   - POST performs JSON-RPC; notifications get 202 Accepted with no body.
+//   - DELETE ends the (stateless) session and returns 204.
+//   - GET returns 405 because this server opens no server-to-client SSE stream.
+//
+// When token is non-empty every request must carry "Authorization: Bearer
+// <token>". Browser requests with a non-loopback Origin header are rejected
+// with 403 (DNS-rebinding protection); server-to-server clients such as AI
+// agent gateways send no Origin header.
+func (s *Server) HTTPHandler(token string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if origin := r.Header.Get("Origin"); origin != "" && !loopbackOrigin(origin) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if token != "" && !validBearer(r.Header.Get("Authorization"), token) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="agentsec"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.Method {
+		case http.MethodPost:
+			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mediaType != "application/json" {
+				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+				return
+			}
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+			if err != nil {
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				} else {
+					http.Error(w, "cannot read request body", http.StatusBadRequest)
+				}
+				return
+			}
+			resp, ok := s.Handle(r.Context(), body)
+			if !ok {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(resp)
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodGet:
+			w.Header().Set("Allow", "POST, DELETE")
+			http.Error(w, "method not allowed: this stateless server does not open a GET SSE stream", http.StatusMethodNotAllowed)
+		default:
+			w.Header().Set("Allow", "POST, DELETE")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	return mux
+}
+
+// ServeHTTP listens on addr and serves the Streamable HTTP MCP endpoint until
+// ctx is cancelled or the listener fails. If ready is non-nil it is called
+// with the bound address once the listener is accepting connections.
+func (s *Server) ServeHTTP(ctx context.Context, addr, token string, ready func(net.Addr)) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Handler:           s.HTTPHandler(token),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      s.opts.Timeout + 30*time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+	if ready != nil {
+		ready(ln.Addr())
+	}
+	err = srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func validBearer(header, token string) bool {
+	const prefix = "bearer "
+	if len(header) < len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return false
+	}
+	provided := strings.TrimSpace(header[len(prefix):])
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
+}
+
+func loopbackOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// ListenDescription is a helper for CLI log lines.
+func ListenDescription(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	return fmt.Sprintf("http://%s/mcp", addr.String())
+}

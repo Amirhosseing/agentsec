@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Amirhosseing/agentsec/internal/version"
 )
 
 func TestUsageVersionTools(t *testing.T) {
@@ -21,7 +23,7 @@ func TestUsageVersionTools(t *testing.T) {
 		t.Errorf("help: code=%d", code)
 	}
 	out.Reset()
-	if code := run([]string{"version"}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "agentsec 0.1.0") {
+	if code := run([]string{"version"}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "agentsec "+version.Version) {
 		t.Errorf("version: code=%d out=%q", code, out.String())
 	}
 	out.Reset()
@@ -61,6 +63,99 @@ func TestUsageVersionTools(t *testing.T) {
 	}
 	if code := run([]string{"tools", "-h"}, nil, &out, &errBuf); code != 0 {
 		t.Errorf("tools help code=%d", code)
+	}
+}
+
+func TestMCPCLI(t *testing.T) {
+	t.Setenv("AGENTSEC_MCP_TOKEN", "")
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"mcp"}, nil, &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), "agentsec mcp —") {
+		t.Errorf("mcp help: code=%d err=%q", code, errBuf.String())
+	}
+	errBuf.Reset()
+	if code := run([]string{"mcp", "--help"}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "agentsec_tools") || !strings.Contains(out.String(), "Safety model") {
+		t.Errorf("mcp --help: code=%d out=%q", code, out.String())
+	}
+	if code := run([]string{"mcp", "nope"}, nil, &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), "unknown mcp command") {
+		t.Errorf("mcp unknown subcommand: code=%d err=%q", code, errBuf.String())
+	}
+	if code := run([]string{"mcp", "serve", "-h"}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "agentsec mcp") {
+		t.Errorf("mcp serve help: code=%d", code)
+	}
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"mcp", "serve", "--stdio", "--http", "127.0.0.1:1"}, "cannot be combined"},
+		{[]string{"mcp", "serve", "--http", "bad"}, "invalid --http address"},
+		{[]string{"mcp", "serve", "--http", "0.0.0.0:0"}, "refusing to listen on non-loopback address"},
+		{[]string{"mcp", "serve", "--http", ":0"}, "refusing to listen on non-loopback address"},
+		{[]string{"mcp", "serve", "--http"}, "requires an address"},
+		{[]string{"mcp", "serve", "--timeout", "nope"}, "invalid --timeout"},
+		{[]string{"mcp", "serve", "--timeout", "0s"}, "invalid --timeout"},
+		{[]string{"mcp", "serve", "--workspace", filepath.Join(t.TempDir(), "missing")}, "workspace"},
+		{[]string{"mcp", "serve", "--workspace="}, "requires a directory"},
+		{[]string{"mcp", "serve", "--bogus"}, "unknown argument"},
+		{[]string{"mcp", "serve", "extra"}, "unknown argument"},
+	}
+	for _, c := range cases {
+		errBuf.Reset()
+		if code := run(c.args, nil, &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), c.want) {
+			t.Errorf("args %v: code=%d err=%q (want %q)", c.args, code, errBuf.String(), c.want)
+		}
+	}
+
+	// Stdio transport end-to-end with no tools installed: initialize and
+	// tools/list still work and notifications get no reply.
+	work := t.TempDir()
+	empty := t.TempDir()
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"agentsec_tools","arguments":{}}}`,
+	}, "\n") + "\n"
+	out.Reset()
+	errBuf.Reset()
+	code := run([]string{"--bin-dir", empty, "mcp", "serve", "--workspace", work}, strings.NewReader(input), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("stdio serve exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "agentsec mcp: stdio server ready") || !strings.Contains(errBuf.String(), "workspace") {
+		t.Errorf("stdio startup log = %q", errBuf.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("stdout lines = %d:\n%s", len(lines), out.String())
+	}
+	var initResp map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &initResp); err != nil {
+		t.Fatal(err)
+	}
+	info := initResp["result"].(map[string]any)["serverInfo"].(map[string]any)
+	if info["name"] != "agentsec" || info["version"] != version.Version {
+		t.Errorf("serverInfo = %v", info)
+	}
+	if !strings.Contains(lines[1], "agentsec_validate_preflight") {
+		t.Errorf("tools/list response: %s", lines[1])
+	}
+	var callResp struct {
+		Result struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[2]), &callResp); err != nil || len(callResp.Result.Content) != 1 {
+		t.Fatalf("tools/call response: %v\n%s", err, lines[2])
+	}
+	var toolsReport struct {
+		Found int `json:"found"`
+		Total int `json:"total"`
+	}
+	if err := json.Unmarshal([]byte(callResp.Result.Content[0].Text), &toolsReport); err != nil || toolsReport.Found != 0 || toolsReport.Total != 8 {
+		t.Errorf("agentsec_tools with empty bin dir = %+v (%v)", toolsReport, err)
 	}
 }
 
