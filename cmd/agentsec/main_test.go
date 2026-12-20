@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,6 +81,85 @@ func TestUsageVersionTools(t *testing.T) {
 	}
 	if code := run([]string{"tools", "-h"}, nil, &out, &errBuf); code != 0 {
 		t.Errorf("tools help code=%d", code)
+	}
+}
+
+func TestWebCLI(t *testing.T) {
+	t.Setenv("AGENTSEC_WEB_TOKEN", "")
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"web", "--help"}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "agentsec web —") || !strings.Contains(out.String(), "Security model") || !strings.Contains(out.String(), "/api/tool/<name>") {
+		t.Errorf("web --help: code=%d out=%q", code, out.String())
+	}
+	if code := run([]string{"web", "help"}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "healthcheck") {
+		t.Errorf("web help: code=%d", code)
+	}
+	errBuf.Reset()
+	if code := run([]string{"web", "healthcheck", "--help"}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "Usage: agentsec web healthcheck") {
+		t.Errorf("web healthcheck help: code=%d out=%q", code, out.String())
+	}
+
+	// healthcheck probes a URL without a proxy and reports status.
+	status := http.StatusOK
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer ts.Close()
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"web", "healthcheck", "--url", ts.URL + "/healthz", "--timeout", "3s"}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "ok "+ts.URL+"/healthz") {
+		t.Errorf("web healthcheck ok: code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	status = http.StatusServiceUnavailable
+	errBuf.Reset()
+	if code := run([]string{"web", "healthcheck", "--url=" + ts.URL + "/healthz"}, nil, &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), "HTTP 503") {
+		t.Errorf("web healthcheck 503: code=%d err=%q", code, errBuf.String())
+	}
+	errBuf.Reset()
+	if code := run([]string{"web", "healthcheck", "--url", "http://127.0.0.1:1/healthz", "--timeout", "1s"}, nil, &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), "agentsec: web healthcheck:") {
+		t.Errorf("web healthcheck unreachable: code=%d err=%q", code, errBuf.String())
+	}
+	for _, bad := range [][]string{
+		{"web", "healthcheck", "--url"},
+		{"web", "healthcheck", "--timeout", "nope"},
+		{"web", "healthcheck", "--bogus"},
+	} {
+		if code := run(bad, nil, &out, &errBuf); code != 1 {
+			t.Errorf("%v: code=%d, want 1", bad, code)
+		}
+	}
+
+	missingDir := filepath.Join(t.TempDir(), "missing")
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"web", "--read-only=true"}, "takes no value"},
+		{[]string{"web", "--tools"}, "requires a comma-separated list"},
+		{[]string{"web", "--tools", " , "}, "requires at least one tool name"},
+		{[]string{"web", "--tools", "agentsec_nope"}, "unknown MCP tool"},
+		{[]string{"web", "--listen"}, "requires an address"},
+		{[]string{"web", "--listen", "bad"}, "invalid --listen address"},
+		{[]string{"web", "--listen", "0.0.0.0:0"}, "refusing to listen on non-loopback address"},
+		{[]string{"web", "--listen", ":0"}, "refusing to listen on non-loopback address"},
+		{[]string{"web", "--listen", "0.0.0.0:0", "--token", "a", "--token-file", "b"}, "cannot be combined"},
+		{[]string{"web", "--listen", "0.0.0.0:0", "--token-file", filepath.Join(t.TempDir(), "missing")}, "read token file"},
+		{[]string{"web", "--timeout", "nope"}, "invalid --timeout"},
+		{[]string{"web", "--workspace", missingDir}, "workspace"},
+		{[]string{"web", "--workspace="}, "requires a directory"},
+		{[]string{"web", "--listen", "127.0.0.1:0", "--read-only", "--tools", "agentsec_run_catalog"}, "disabled by --read-only"},
+		{[]string{"web", "--bogus"}, "unknown argument"},
+		{[]string{"web", "extra"}, "unknown argument"},
+	}
+	for _, c := range cases {
+		errBuf.Reset()
+		if code := run(c.args, nil, &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), c.want) {
+			t.Errorf("args %v: code=%d err=%q (want %q)", c.args, code, errBuf.String(), c.want)
+		}
 	}
 }
 

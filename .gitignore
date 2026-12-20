@@ -8,6 +8,8 @@
 /tools.txt
 /doctor.json
 /doctor.txt
+/.env
+/workspace/
 
 # Python bytecode
 __pycache__/

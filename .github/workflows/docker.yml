@@ -1,0 +1,127 @@
+name: docker
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image-smoke:
+    name: build image and smoke test the web GUI API
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build image for the local runner (amd64)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          load: true
+          tags: agentsec:ci
+          provenance: false
+          build-args: |
+            VERSION=ci
+            COMMIT=${{ github.sha }}
+            DATE=2026-01-01T00:00:00Z
+      - name: Run container with read-only rootfs and exercise the API
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ws
+          cp -R examples/fixtures/. /tmp/ws/
+          docker run -d --name agentsec-ci -p 127.0.0.1:18080:8080 \
+            -e AGENTSEC_WEB_TOKEN=ci-token-0123456789 \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            -v /tmp/ws:/workspace:ro agentsec:ci
+          trap 'docker rm -f agentsec-ci >/dev/null 2>&1 || true' EXIT
+
+          ready=0
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then docker logs agentsec-ci; exit 1; fi
+          curl -fsS http://127.0.0.1:18080/healthz | grep -q '"ok":true'
+
+          # Unauthenticated API calls must be rejected; /api/tools needs the bearer token.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/tools)" = "401"
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' http://127.0.0.1:18080/api/tools > /tmp/tools.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/tools.json'))
+          assert len(d['tools']) == 9 and d['read_only'] is False and d['version'] == 'ci', d
+          print('tools:', [t['name'] for t in d['tools']])
+          PY
+
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' -H 'Content-Type: application/json' \
+            -d '{}' http://127.0.0.1:18080/api/tool/agentsec_tools > /tmp/call.json
+          python3 - <<'PY'
+          import json
+          r = json.load(open('/tmp/call.json'))
+          rep = json.loads(r['content'][0]['text'])
+          assert rep['found'] == 8 and rep['total'] == 8, rep
+          print('agentsec_tools:', rep['found'], '/', rep['total'])
+          PY
+
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' -H 'Content-Type: application/json' \
+            -d '{"path":"agent-preflight/clean"}' http://127.0.0.1:18080/api/tool/agentsec_validate_preflight > /tmp/validate.json
+          python3 - <<'PY'
+          import json
+          r = json.load(open('/tmp/validate.json'))
+          assert r.get('isError') is not True and r['structuredContent']['exit_code'] == 0 and 'No findings.' in r['content'][0]['text'], r
+          print('validate_preflight clean: exit 0')
+          PY
+
+          docker exec agentsec-ci /app/agentsec web healthcheck --url http://127.0.0.1:8080/healthz
+          docker exec agentsec-ci /app/agentsec version
+          docker logs agentsec-ci 2>&1 | tail -n 5
+
+  publish:
+    name: publish ghcr.io/amirhosseing/agentsec
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: image-smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        id: meta
+        with:
+          images: ghcr.io/amirhosseing/agentsec
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - name: Build and push multi-arch image with SBOM and provenance
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ github.event.head_commit.timestamp }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

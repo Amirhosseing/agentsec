@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentSec Web</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div id="auth" class="auth hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <form id="auth-form" class="auth-card">
+      <div class="brand"><span class="logo" aria-hidden="true">&gt;_</span><span>AgentSec</span></div>
+      <h1 id="auth-title">Connect to AgentSec Web</h1>
+      <p class="muted">Enter the bearer token configured for this server (<code>AGENTSEC_WEB_TOKEN</code>). Loopback servers without a token connect automatically.</p>
+      <label for="auth-token">Access token</label>
+      <input id="auth-token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste token">
+      <p id="auth-error" class="error hidden" role="alert"></p>
+      <button type="submit" class="btn primary" id="auth-submit">Connect</button>
+    </form>
+  </div>
+
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">&gt;_</span>
+        <span>AgentSec</span>
+        <span class="pill mono" id="version-pill">v0</span>
+      </div>
+      <div class="topbar-meta">
+        <span class="pill" id="mode-pill">...</span>
+        <span class="pill" id="tools-pill">...</span>
+        <button id="signout" class="btn ghost hidden" type="button">Forget token</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero card">
+        <div>
+          <h1>Agent Security Stack</h1>
+          <p class="muted">Offline security checks for AI agents, MCP servers and CI-to-cloud identity — through the same nine allowlisted tools exposed over MCP. Every path is relative to the workspace.</p>
+        </div>
+        <div class="workspace">
+          <span class="label">Workspace</span>
+          <code id="workspace"></code>
+        </div>
+      </section>
+
+      <div id="banner" class="banner hidden" role="status"></div>
+
+      <section>
+        <div class="section-head">
+          <h2>Stack health</h2>
+          <span class="muted" id="stack-summary">Loading…</span>
+        </div>
+        <div id="tool-grid" class="grid tools"></div>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>Doctor</h2>
+          <span class="muted">Run every tool's offline self-test</span>
+        </div>
+        <div class="card form-card">
+          <div class="doctor-row">
+            <label class="check"><input type="checkbox" id="doctor-require-all" checked> Require all eight tools</label>
+            <button id="doctor-run" class="btn primary" type="button">Run doctor</button>
+          </div>
+          <div id="doctor-chips" class="chips"></div>
+        </div>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>Actions</h2>
+          <span class="muted">Read-only scans and workspace recipes</span>
+        </div>
+        <div id="actions-grid" class="grid actions"></div>
+      </section>
+
+      <section id="result-section" class="hidden">
+        <div class="section-head">
+          <h2 id="result-title">Result</h2>
+          <div class="result-meta">
+            <span id="result-badge" class="pill">idle</span>
+            <span id="result-time" class="muted"></span>
+            <button id="copy-output" class="btn ghost" type="button">Copy output</button>
+          </div>
+        </div>
+        <div class="card result-card">
+          <pre id="result-output" class="output"></pre>
+          <details id="report-details" class="report-details hidden">
+            <summary>Structured report (JSON)</summary>
+            <pre id="result-report" class="output"></pre>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer muted">AgentSec Web · offline · tools never use a shell · paths confined to the workspace</footer>
+  </div>
+</body>
+</html>

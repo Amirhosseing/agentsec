@@ -13,6 +13,32 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Shell completion (`agentsec completions bash|zsh|fish|powershell`).
 - Windows arm64 bundle when all tools publish that asset.
 
+## [0.4.0] - 2026-12-20
+
+A browser web GUI and an official Docker image on top of the same nine-tool, workspace-confined MCP tool layer.
+
+### Added
+
+- **Web GUI (`agentsec web`)** — browser interface and JSON API over the same allowlisted tool layer as MCP:
+  - **CLI:** `agentsec web [--listen ADDR] [--workspace DIR] [--read-only] [--tools NAMES] [--token TOKEN] [--token-file FILE] [--timeout DUR] [--bin-dir DIR]`. Default listen `127.0.0.1:8080`; non-loopback listens require a token (`AGENTSEC_WEB_TOKEN`, `--token-file` or `--token`; `--token` and `--token-file` are mutually exclusive). `agentsec web healthcheck [--url URL] [--timeout DUR]` probes `/healthz` for container health checks. `agentsec web help` documents flags, API and security model.
+  - **Embedded offline SPA** (`internal/webui/static`: `index.html`, `app.js`, `style.css` via `go:embed`; no CDN, no external assets, no inline scripts, no `innerHTML` with dynamic data): token sign-in overlay (sessionStorage), stack-health cards from `agentsec_tools`, doctor runner with pass/fail/missing chips and a *Require all eight tools* switch, action cards generated from each tool's MCP `inputSchema` (required fields first, enum selects, boolean checkboxes, textarea for arrays), result panel with exit-code badge (`OK` / `findings` / `tool error`), duration, copy button, raw output and collapsible pretty-printed `structuredContent.report`.
+  - **JSON API:** `GET /healthz` (public liveness), `GET /api/tools` (schema `agentsec.web.tools/v1`: version, workspace, read_only, enabled tools, tool definitions), `POST /api/tool/<name>` (JSON arguments body, returns the MCP `CallResult`). Unknown tool → `404`; disabled tool in read-only/`--tools` mode → `403`; wrong method → `405`; wrong content type → `415`; body > 1 MiB → `413`; tool-level errors stay HTTP `200` with `isError: true`.
+  - **Hardening:** strict Content-Security-Policy (`default-src 'self'`, `script-src 'self'`, `frame-ancestors 'none'`, …), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cache-Control: no-store` on API/health, 64 KiB header cap, read/write/idle timeouts, graceful shutdown, bounded request-body drain before HTTP error responses (avoids Windows POST reset races). Bearer token required on every `/api/*` request when configured; without a token (loopback-only) cross-origin browser API requests are rejected; valid bearer requests are allowed through reverse proxies.
+  - **Shared tool layer:** `mcpserver.Server` now exports `ToolDefs()`, `CallTool(ctx, name, rawArgs)` and `ReadOnly()`, so the web API and MCP transports use the identical allowlist, workspace confinement, read-only filtering, serialization mutex, timeout and `structuredContent` contract.
+  - **Tests:** `internal/webui` covers static assets + CSP/security headers (and asserts no external/inline content), token and origin authorization, `/api/tools`, `/api/tool/<name>` success/error mapping, read-only and `--tools` filtering, body limits, methods and graceful shutdown; `cmd/agentsec` covers web CLI flags, token resolution and `healthcheck` success/503/unreachable cases.
+- **Docker image `ghcr.io/amirhosseing/agentsec`** (linux/amd64, linux/arm64):
+  - Multi-stage `Dockerfile`: build stage assembles the Linux bundle with `scripts/build-release.sh` + SHA-256-verified `scripts/bundle-tools.sh` and generates the CycloneDX SBOM; runtime stage is `gcr.io/distroless/static-debian12:nonroot` with the bundle in `/app`, empty workspace `/workspace`, writable `/tmp`, `HOME=/tmp`, nonroot UID/GID `65532`, no shell, OCI labels, `EXPOSE 8080`, `ENTRYPOINT ["/app/agentsec"]`, default `CMD ["web", "--listen", "0.0.0.0:8080", "--workspace", "/workspace"]` and a `HEALTHCHECK` using `agentsec web healthcheck`. Base images can be overridden with `GO_IMAGE` / `RUNTIME_IMAGE` build args for mirrors.
+  - `compose.yaml`: runs the GUI with port published to `127.0.0.1:8080`, token from `.env` (`AGENTSEC_WEB_TOKEN` required), `${AGENTSEC_WORKSPACE:-./workspace}:/workspace:rw`, read-only root filesystem, noexec/nosuid `/tmp` tmpfs, all capabilities dropped, `no-new-privileges`.
+  - `.github/workflows/docker.yml`: on every push/PR builds the image and smoke-tests the container (read-only rootfs, tmpfs `/tmp`, token required → `401` without it, `/healthz`, `/api/tools` 9 tools, `agentsec_tools` 8/8, `agentsec_validate_preflight` clean config, `docker exec ... agentsec web healthcheck`, `agentsec version`); on `v*` tags publishes multi-arch images to GHCR with semver + `latest` tags, SBOM and `provenance: mode=max`.
+  - `.dockerignore`, `.env` and `workspace/` gitignore entries, Docker ecosystem added to Dependabot.
+- **Docs:** `docs/web.md` (flags, GUI features, API examples, security model, Docker/Compose usage, UID 65532 bind-mount notes, CI/release details, limits), `docs/web-ui.png` screenshot captured from the running GUI, README "Web GUI and Docker" section, updated architecture diagram (v0.4.0, MCP server + web GUI footer).
+
+### Changed
+
+- Version bumped to **0.4.0**.
+- Token resolution generalized to `resolveToken(..., envName)` shared by `agentsec mcp serve` (`AGENTSEC_MCP_TOKEN`) and `agentsec web` (`AGENTSEC_WEB_TOKEN`); `resolveMCPToken` remains as a wrapper.
+- `agentsec help` lists `agentsec web`; Dockerfile-based builds use the same pinned `tools.lock`/`tools.sha256` inputs as release bundles.
+
 ## [0.3.0] - 2026-12-20
 
 MCP v2 (nine tools, annotations, structured results, read-only mode), verifiable releases (pinned digests, SBOM, provenance attestations) and a 3-OS bundle test matrix.
@@ -116,7 +142,8 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.1.0

@@ -1,0 +1,28 @@
+# AgentSec web GUI + API with Docker Compose.
+#
+#   echo "AGENTSEC_WEB_TOKEN=$(openssl rand -hex 32)" > .env
+#   mkdir -p workspace   # put the files you want to inspect here
+#   docker compose up --build -d
+#   open http://127.0.0.1:8080/ and paste the token
+#
+# The container root filesystem is read-only, all capabilities are dropped and
+# only /workspace (your files) and /tmp (scratch) are writable. The token is
+# required because the container listens on 0.0.0.0 inside its own network.
+services:
+  agentsec:
+    image: ghcr.io/amirhosseing/agentsec:0.4.0
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      AGENTSEC_WEB_TOKEN: "${AGENTSEC_WEB_TOKEN:?Set AGENTSEC_WEB_TOKEN in .env or the environment (for example: openssl rand -hex 32)}"
+    volumes:
+      - "${AGENTSEC_WORKSPACE:-./workspace}:/workspace:rw"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

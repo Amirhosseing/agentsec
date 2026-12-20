@@ -28,6 +28,8 @@ Each subcommand passes arguments, stdin/stdout/stderr and the exit code straight
 
 Agents can use the bundle directly too: **`agentsec mcp serve`** exposes nine allowlisted AgentSec tools (seven read-only, two writing only inside the workspace) over the Model Context Protocol (stdio or Streamable HTTP) with MCP tool annotations, output schemas and structured results, for **Hermes Agent, OpenClaw, NanoClaw and Open WebUI** — see [Use from agent runtimes](#use-from-agent-runtimes-hermes-openclaw-nanoclaw-and-open-webui).
 
+Prefer a browser? **`agentsec web`** serves an offline single-page **web GUI** and JSON API over the same nine tools, and the official **Docker image** `ghcr.io/amirhosseing/agentsec` packages the bundle, GUI, MCP server and CLI for container hosts — see [Web GUI and Docker](#web-gui-and-docker).
+
 ---
 
 ## Install
@@ -37,7 +39,7 @@ Agents can use the bundle directly too: **`agentsec mcp serve`** exposes nine al
 Download the archive for your OS/arch from [Releases](https://github.com/Amirhosseing/agentsec/releases), extract it, and put the directory on `PATH`. The archive contains `agentsec` plus every tool binary next to it:
 
 ```text
-agentsec_0.3.0_linux_amd64/
+agentsec_0.4.0_linux_amd64/
   agentsec
   mcpmap
   aig
@@ -53,6 +55,7 @@ agentsec_0.3.0_linux_amd64/
     agentir/examples/demo/home/...
     preflight-detect/{rules,fixtures}/...
   docs/agentsec-architecture.svg
+  docs/web.md, docs/web-ui.png # web GUI + Docker guide and screenshot
   examples/                   # runnable offline quickstart (scripts, fixtures, transcript)
     quickstart.sh
     quickstart.ps1
@@ -94,10 +97,10 @@ Every command below was run through the **`v0.2.0` Windows amd64 bundle** (built
 
 ```sh
 # Linux / macOS / Git Bash — pass the extracted bundle directory
-bash examples/quickstart.sh ./agentsec_0.3.0_linux_amd64
+bash examples/quickstart.sh ./agentsec_0.4.0_linux_amd64
 
 # Windows PowerShell
-.\examples\quickstart.ps1 -BundleDir .\agentsec_0.3.0_windows_amd64
+.\examples\quickstart.ps1 -BundleDir .\agentsec_0.4.0_windows_amd64
 ```
 
 The same flow is asserted end-to-end by [`scripts/smoke-test.sh`](scripts/smoke-test.sh) — 14 checks covering all eight tools, all three recipes, expected non-zero exit codes and CLI errors — and runs in CI on Linux, Windows and macOS against the freshly assembled bundle. The MCP server is covered separately by the 24-check `scripts/mcp-smoke-test.py`.
@@ -254,6 +257,8 @@ The **Windows PowerShell** run (`examples\quickstart.ps1 -BundleDir <bundle>`) c
 | `agentsec doctor [--json] [--require-all] [--bin-dir DIR]` | Run each available tool's `doctor` self-test and aggregate results |
 | `agentsec run <recipe> [args...] [--out-dir DIR] [--bin-dir DIR]` | Run a documented cross-tool recipe (see below) |
 | `agentsec mcp serve [--http ADDR] [--workspace DIR] [--read-only] [--tools NAMES] [--token-file FILE]` | Serve nine allowlisted tools as an MCP server over stdio (default) or Streamable HTTP |
+| `agentsec web [--listen ADDR] [--workspace DIR] [--read-only] [--tools NAMES] [--token-file FILE]` | Serve the offline browser GUI and JSON API (default `http://127.0.0.1:8080/`) |
+| `agentsec web healthcheck [--url URL]` | Probe a running GUI's `/healthz` endpoint (used by the Docker `HEALTHCHECK`) |
 | `agentsec version [--json]` | Print AgentSec version |
 | `agentsec help` | Usage |
 
@@ -359,6 +364,56 @@ All four runtimes support MCP, so the same `agentsec mcp serve` process works wi
 
 ---
 
+## Web GUI and Docker
+
+**`agentsec web`** is a browser interface over the same nine allowlisted tools and the same workspace confinement/read-only rules as the MCP server. It is one embedded offline page (no CDN, no external assets, strict CSP, no inline scripts) plus a JSON API:
+
+![AgentSec web GUI](docs/web-ui.png)
+
+```sh
+# Loopback only, no sign-in needed: open http://127.0.0.1:8080/
+agentsec web --workspace /path/to/projects
+
+# Read-only mode (seven read-only tools) or restricted tool set
+agentsec web --listen 127.0.0.1:8080 --read-only --workspace /srv/workspace
+agentsec web --tools agentsec_tools,agentsec_validate_preflight,agentsec_trustgate_scan --workspace /srv/workspace
+
+# Non-loopback listens require a token from the environment or a token file
+export AGENTSEC_WEB_TOKEN="$(openssl rand -hex 32)"
+agentsec web --listen 0.0.0.0:8080 --workspace /workspace
+```
+
+The GUI shows **Stack health** (8 tools with version/source/path), **Doctor** (offline self-tests with pass/fail/missing chips), and **Actions** — forms generated from each tool's MCP `inputSchema` for `agentsec_validate_preflight`, `agentsec_trustgate_scan`, `agentsec_preflight_detect_scan`, `agentsec_mcpmap_plan`, `agentsec_aig_analyze`, `agentsec_run_catalog` and `agentsec_run_incident`. Results show an exit-code badge, duration, raw output and the parsed `structuredContent.report` JSON. The JSON API is `GET /healthz`, `GET /api/tools` and `POST /api/tool/<name>`.
+
+### Docker image
+
+`ghcr.io/amirhosseing/agentsec` (linux/amd64 + arm64) contains the SHA-256-verified bundle, web GUI, MCP server, CLI and `sbom.cdx.json`. It runs as nonroot `65532` on distroless (no shell), exposes `8080`, and healthchecks itself with `agentsec web healthcheck`:
+
+```sh
+docker run --rm -d --name agentsec \
+  -p 127.0.0.1:8080:8080 \
+  -e AGENTSEC_WEB_TOKEN="$(openssl rand -hex 32)" \
+  -v "$PWD/workspace:/workspace" \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  ghcr.io/amirhosseing/agentsec:0.4.0
+```
+
+Or with the included [`compose.yaml`](compose.yaml):
+
+```sh
+echo "AGENTSEC_WEB_TOKEN=$(openssl rand -hex 32)" > .env
+mkdir -p workspace
+docker compose up --build -d
+# open http://127.0.0.1:8080/ and paste the token from .env
+```
+
+Because the container listens on `0.0.0.0`, a token is mandatory and the server refuses to start without `AGENTSEC_WEB_TOKEN` (or `--token-file`). The same image also runs the MCP HTTP transport (`docker run ... ghcr.io/amirhosseing/agentsec:0.4.0 mcp serve --http 0.0.0.0:8765 --workspace /workspace`) and the CLI (`docker run --rm ghcr.io/amirhosseing/agentsec:0.4.0 doctor --require-all`). The `docker` workflow builds the image and smoke-tests the container API on every push/PR, and on `v*` tags publishes multi-arch images to GHCR with SBOM and build provenance.
+
+Full flag reference, API examples, security model, bind-mount ownership notes and limits: [`docs/web.md`](docs/web.md).
+
+---
+
 ## Why an umbrella CLI instead of a monorepo rewrite?
 
 The eight tools have distinct release cadences, test matrices and threat models (a catalog should not need to rebuild when a detection rule changes; MCPMap's authorization gate should be independently auditable). A small launcher gives the **single-product experience** — one install, one docs entry point, one doctor, one versioned bundle — while keeping each tool's repository, CI, release artifacts and security boundaries intact.
@@ -393,11 +448,11 @@ go run ./cmd/agentsec doctor  # with tools on PATH / AGENTSEC_BIN_DIR
 
 There are three layers of tests, plus CI hardening:
 
-1. **`go test ./...`** — unit/CLI tests in `cmd/agentsec` and `internal/...`. Fake tool binaries are compiled from tiny Go programs once per test run and cached, so no shell scripts are needed and the suite runs on Linux, macOS and Windows. They cover tool lookup/aliases, binary resolution precedence (bin-dir → bundled → PATH, `.exe` naming), doctor aggregation and `--require-all`, passthrough args/stdin/exit codes, recipes (success, missing tool, optional step, failing step), share-data doctor arguments, and error paths. `internal/toolset` tests `Run`/`CaptureContext`/`VersionOutputContext` directly with a helper-process binary (streams, exit codes, working directory, exit 124 on context timeout/cancel, version-probe fallback). `internal/mcpserver` covers JSON-RPC edge cases, tool schemas, annotations, output schemas, structuredContent, `--read-only`/`--tools` filtering, all nine tools (including the read-only trustgate/detect/mcpmap/aig scans and their argument validation), workspace + symlink escape rejection for inputs and outputs, HTTP auth/origin/content-type/body-limit/method handling, loopback detection and stdio framing.
+1. **`go test ./...`** — unit/CLI tests in `cmd/agentsec` and `internal/...`. Fake tool binaries are compiled from tiny Go programs once per test run and cached, so no shell scripts are needed and the suite runs on Linux, macOS and Windows. They cover tool lookup/aliases, binary resolution precedence (bin-dir → bundled → PATH, `.exe` naming), doctor aggregation and `--require-all`, passthrough args/stdin/exit codes, recipes (success, missing tool, optional step, failing step), share-data doctor arguments, and error paths. `internal/toolset` tests `Run`/`CaptureContext`/`VersionOutputContext` directly with a helper-process binary (streams, exit codes, working directory, exit 124 on context timeout/cancel, version-probe fallback). `internal/mcpserver` covers JSON-RPC edge cases, tool schemas, annotations, output schemas, structuredContent, `--read-only`/`--tools` filtering, all nine tools (including the read-only trustgate/detect/mcpmap/aig scans and their argument validation), workspace + symlink escape rejection for inputs and outputs, HTTP auth/origin/content-type/body-limit/method handling, loopback detection and stdio framing. `internal/webui` covers the web GUI handler: static assets and CSP/security headers, token and origin authorization, `/api/tools`, `/api/tool/<name>` result and protocol-error mapping, read-only/tool filtering, body limits and graceful shutdown. `cmd/agentsec` tests MCP and web CLI flags, `--token-file`/env token resolution and the `web healthcheck` probe.
 2. **`bash scripts/smoke-test.sh <bundle-dir>`** — an offline end-to-end test against a real extracted bundle (the release archive or `dist/bundle`). It needs only the bundle + `examples/fixtures` and asserts **14 checks**: `tools --json` shows 8/8, `doctor --require-all --json` passes 8/8, then every tool is invoked through `agentsec` (mcpmap plan + active-gate, agent-preflight risky/clean, preflight keycloak, trustgate, aig build/analyze/export, agentir collect/verify, preflight-detect test/attack/benign), all three recipes (`run catalog` incl. idempotent re-import, `run incident`, `run validate-preflight`), AgentIR→preflight-detect replay, expected exit codes (1, 2, 0), unknown/missing tool errors and `--bin-dir` placement.
 3. **`python3 scripts/mcp-smoke-test.py <bundle-dir>`** — stdlib-only, offline **24-check** test of `agentsec mcp serve` against the real bundle: MCP handshake and `tools/list` over stdio and Streamable HTTP, annotations + outputSchema on all nine tools, `agentsec_tools` (8/8), `agentsec_doctor --require_all` (8/8 ok), `agentsec_validate_preflight` on clean and risky configs, workspace escape rejection with structured error metadata, `agentsec_trustgate_scan` (2 critical findings, exit_code 2, parsed report), `agentsec_aig_analyze` (parsed JSON report), `agentsec_preflight_detect_scan` (attack trace 4 findings exit 2, benign trace exit 0), `agentsec_mcpmap_plan` (offline plan JSON), `agentsec_run_catalog` writing `catalog.json`, `agentsec_run_incident` verifying a real demo case and writing JSON/JSONL/OCSF, `--read-only` (7 tools listed, writing tool rejected with `-32602`), HTTP `401` without/with wrong token, `403` for a non-loopback `Origin`, `202` for notifications, `405` for `GET`, `204` for `DELETE`, and startup with `--token-file`. The same server was also verified with the official Python MCP SDK (`mcp` 2.4.0) over both transports.
 
-CI runs the unit tests on **ubuntu, windows and macos** (plus `go test -race` on Linux), a separate `lint` job runs `staticcheck v0.8.2` and `govulncheck v1.11.0`, and the `bundle-demo` matrix assembles and smoke-tests the real bundle on **ubuntu, windows and macos** — tool discovery, doctor, the 14-check bundle smoke test, the 24-check MCP smoke test, the bundled quickstart and an SBOM check. Locally:
+CI runs the unit tests on **ubuntu, windows and macos** (plus `go test -race` on Linux), a separate `lint` job runs `staticcheck v0.8.2` and `govulncheck v1.11.0`, and the `bundle-demo` matrix assembles and smoke-tests the real bundle on **ubuntu, windows and macos** — tool discovery, doctor, the 14-check bundle smoke test, the 24-check MCP smoke test, the bundled quickstart and an SBOM check. The `docker` workflow builds the Docker image and smoke-tests the running container's web API on every push/PR (read-only rootfs, token required, 9 tools, 8/8 agentsec_tools, clean preflight, healthcheck command) and publishes multi-arch images to GHCR on `v*` tags. Locally:
 
 ```sh
 bash scripts/build-release.sh
@@ -409,18 +464,21 @@ python3 scripts/mcp-smoke-test.py dist/bundle
 Repo layout:
 
 ```text
-cmd/agentsec/           # CLI, passthrough, doctor, tools, recipes, mcp serve
+cmd/agentsec/           # CLI, passthrough, doctor, tools, recipes, mcp serve, web GUI server + healthcheck
 internal/toolset/       # tool registry + binary resolution + execution (context-aware capture)
 internal/recipes/       # built-in recipe definitions and execution
-internal/mcpserver/     # MCP server: stdio + Streamable HTTP, 9 tools, workspace confinement, auth/origin checks
+internal/mcpserver/     # MCP server + shared tool layer: stdio + Streamable HTTP, 9 tools, workspace confinement, auth/origin checks
+internal/webui/         # embedded offline web GUI (static/) + JSON API handler over the mcpserver tool layer
 scripts/                # build-release.sh, bundle-tools.sh, smoke-test.sh, mcp-smoke-test.py, make-sbom.py
 examples/               # quickstart.sh/.ps1, fixtures/, captured quickstart-transcript.txt
-docs/                   # agentsec-architecture.svg (README diagram)
+docs/                   # agentsec-architecture.svg, web.md (web GUI + Docker guide), web-ui.png
 integrations/           # Hermes, OpenClaw, NanoClaw, Open WebUI guides + snippets; skills/agentsec/SKILL.md
 tools.lock              # pinned tool versions bundled by each release
 tools.sha256            # pinned SHA-256 digests of every downloaded release asset and source archive
-.github/dependabot.yml  # weekly Dependabot updates for Go modules and GitHub Actions
-.github/workflows/      # ci (test matrix, race, lint, 3-OS bundle demo) + release (SBOM, checksums, attestation)
+Dockerfile              # multi-stage image: verified bundle + distroless nonroot runtime (web GUI, MCP, CLI)
+compose.yaml            # hardened Compose example (read-only rootfs, dropped caps, token from .env)
+.github/dependabot.yml  # weekly Dependabot updates for Go modules, GitHub Actions and Docker
+.github/workflows/      # ci (tests, race, lint, 3-OS bundle demo), docker (image smoke + GHCR publish), release (SBOM, checksums, attestation)
 ```
 
 ### Release integrity
@@ -434,7 +492,7 @@ tools.sha256            # pinned SHA-256 digests of every downloaded release ass
 # build the launcher and assemble a bundle for linux/amd64 from pinned, checksum-verified releases
 bash scripts/build-release.sh                 # -> dist/bundle/agentsec (+ README, LICENSE, docs/, examples/, integrations/)
 bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir dist/bundle
-python3 scripts/make-sbom.py --bundle dist/bundle --version 0.3.0 --platform linux/amd64
+python3 scripts/make-sbom.py --bundle dist/bundle --version 0.4.0 --platform linux/amd64
 dist/bundle/agentsec doctor --require-all
 bash scripts/smoke-test.sh dist/bundle        # 14-check offline end-to-end test
 python3 scripts/mcp-smoke-test.py dist/bundle # 24-check MCP stdio + HTTP test
@@ -450,6 +508,8 @@ The release workflow builds five bundles: linux/darwin amd64 + arm64 and windows
 - `run` recipes are thin orchestrations only; they never hide flags or bypass a tool's authorization gate (e.g., `mcpmap` active mode still needs `--active` plus an authorized scope with `active_probing: true`).
 - The MCP server is an allowlisted, offline tool surface with path confinement — **not an OS sandbox**. Tools run with the privileges of the `agentsec` process, and workspace checks are path-based (best-effort against concurrent local filesystem races). For untrusted agents, run it under a dedicated OS user or container and keep the workspace narrow.
 - The HTTP MCP transport serves plain HTTP with bearer-token auth; it does not terminate TLS. Keep it on loopback or a private container/host network, or put a TLS reverse proxy in front. The token and any workspace contents are visible to anyone who can reach the port.
+- The web GUI uses the same model: a single shared bearer token (or no token on loopback), plain HTTP, no user accounts/OIDC/RBAC and no per-user audit log. Use `--read-only` and `--tools` for least privilege, keep it on loopback or behind a TLS/auth reverse proxy, and do not expose it directly to the internet. The Docker image defaults to listening on `0.0.0.0:8080` inside the container (hence a token is mandatory); publish only to `127.0.0.1` unless you add TLS/auth in front. Bind mounts on Linux need UID `65532` write access for the two writing recipes.
+- The web GUI exposes the nine allowlisted tools only; arbitrary CLI flags (for example `mcpmap scan --active`) are not available through it.
 - Integration guides target the upstream projects' `main` branches as of December 2026; AgentSec's side is tested (Go tests, MCP smoke test, Python MCP SDK), while each platform's own install/onboarding was not executed in AgentSec CI. Platform-specific telemetry/session parsers for Hermes, OpenClaw, NanoClaw and Open WebUI are not yet implemented in `agentir`/`preflight-detect`; use generic events, OTLP or AgentIR input in the meantime.
 - Cross-platform bundle builds cover linux/darwin (amd64/arm64) and windows/amd64.
 - Roadmap: a single-binary Go workspace build, `agentsec init` workspace scaffolding, additional recipes (MCPMap → AIG → catalog pipeline, AgentIR → Preflight Detect replay), native harness parsers for agent gateways and WebUI/agent chats, and independent release signing (for example cosign signatures for archives beyond the GitHub build-provenance attestations).

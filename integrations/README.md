@@ -52,6 +52,23 @@ Every result includes `structuredContent` `{tool, exit_code, is_error, output, r
 - **Untrusted output.** Findings can quote text from scanned configs, traces or case files. The server's `instructions` tell agents to treat tool output as data, not instructions; use your platform's tool-approval controls for anything that matters.
 - **Tool policies still apply.** Connecting agentsec as an MCP server does not bypass Hermes, OpenClaw, NanoClaw or Open WebUI tool permissions, approvals or sandboxes.
 
+## Docker image
+
+The official image `ghcr.io/amirhosseing/agentsec` bundles the eight tools, `agentsec` CLI, MCP server and web GUI (distroless, nonroot UID 65532, no shell) and can replace local installs for container hosts:
+
+```sh
+# MCP over Streamable HTTP from the image (Hermes/OpenClaw can also run stdio via docker run -i)
+docker run --rm -p 127.0.0.1:8765:8765 -e AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)" \
+  -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.4.0 \
+  mcp serve --http 0.0.0.0:8765 --workspace /workspace
+
+# Web GUI instead of an agent connector
+docker run --rm -p 127.0.0.1:8080:8080 -e AGENTSEC_WEB_TOKEN="$(openssl rand -hex 32)" \
+  -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.4.0
+```
+
+See [`docs/web.md`](../docs/web.md) for the full Docker/Compose guide and flags.
+
 ## Compatibility notes
 
 - Transport compatibility was verified against the official Python MCP SDK (`mcp` 2.4.0) over stdio and Streamable HTTP (including outputSchema/annotation validation and structured results), plus a dependency-free raw JSON-RPC smoke test (`scripts/mcp-smoke-test.py`, 24 checks, run in CI). Open WebUI's MCP client uses the same Python SDK Streamable HTTP client (`mcp.client.streamable_http`).

@@ -16,6 +16,12 @@ Thanks for helping make the Agent Security Stack easier to install and use.
   - Keep HTTP safe by default: loopback only unless a bearer token is configured, constant-time token compare, loopback-only `Origin` headers, JSON content type, bounded body and timeouts. Never log tokens. Support token sources via env/`--token-file` and keep `--token` + `--token-file` mutually exclusive; do not pass `--token` in documented examples.
   - Tool output is untrusted data that may quote scanned files; keep the server instructions saying so and never execute text from tool output.
   - The server is stateless and opens no GET SSE stream; keep stdio stdout protocol-clean (logs go to stderr only).
+- **Web GUI invariants** (`internal/webui`, `cmd/agentsec/web.go`):
+  - The web API must only call `mcpserver.Server.CallTool`; never add an endpoint that runs commands, reads arbitrary files or bypasses workspace confinement, `--read-only` or `--tools` filtering.
+  - Keep the SPA fully embedded and offline: no CDN/external URLs, no inline `<script>` or event-handler attributes, no `innerHTML` with dynamic data (use `textContent`/DOM nodes), strict CSP and security headers.
+  - Auth: require the bearer token on `/api/*` when configured (constant-time compare); without a token (loopback only), reject cross-origin `Origin` headers. Never log tokens; prefer env/`--token-file` over `--token` in docs. Keep `/healthz` minimal and public.
+  - Keep request hardening: `Content-Type: application/json` for POST, 1 MiB body cap, bounded body drain before early error responses, read/write/idle timeouts, no directory listing from the embedded FS, graceful shutdown.
+  - Docker: runtime stays nonroot (UID/GID 65532) on distroless with no shell; the image must keep SHA-256-verified tools, include the SBOM, and run the `HEALTHCHECK`. `compose.yaml` keeps read-only rootfs, dropped capabilities and `no-new-privileges`. The non-loopback container listen is why a token is mandatory.
 
 ## Development setup
 
@@ -36,10 +42,12 @@ To exercise against real tools locally, build or install the tools and point `AG
 
 | Path | Purpose |
 |---|---|
-| `cmd/agentsec/` | CLI entrypoint, passthrough, tools, doctor, recipes, `mcp serve`, help |
+| `cmd/agentsec/` | CLI entrypoint, passthrough, tools, doctor, recipes, `mcp serve`, `web` GUI server + healthcheck, help |
 | `internal/toolset/` | Tool registry, binary resolution, passthrough execution, version probing |
 | `internal/recipes/` | Built-in recipe definitions and step execution |
-| `internal/mcpserver/` | MCP server (stdio + Streamable HTTP), allowlisted tools, workspace confinement, HTTP auth/origin safeguards |
+| `internal/mcpserver/` | MCP server (stdio + Streamable HTTP), allowlisted tools, workspace confinement, HTTP auth/origin safeguards; exported `CallTool`/`ToolDefs` shared with the web GUI |
+| `internal/webui/` | Embedded offline web GUI (`static/index.html`, `app.js`, `style.css`) and JSON API handler over `mcpserver` |
+| `Dockerfile`, `.dockerignore`, `compose.yaml` | Multi-stage image (verified bundle + distroless nonroot runtime) and hardened Compose example |
 | `tools.lock` | Pinned tool versions bundled by each release |
 | `tools.sha256` | Pinned SHA-256 digests of every downloaded release asset and source archive (verified by `bundle-tools.sh`) |
 | `scripts/build-release.sh` | Build `agentsec` for one target and stage README/LICENSE/docs/examples/integrations |
@@ -47,11 +55,11 @@ To exercise against real tools locally, build or install the tools and point `AG
 | `scripts/smoke-test.sh` | 14-check offline end-to-end test against a real extracted bundle (also run in CI) |
 | `scripts/mcp-smoke-test.py` | Stdlib-only 24-check MCP server test over stdio + Streamable HTTP against a real bundle (also run in CI) |
 | `scripts/make-sbom.py` | Stdlib-only CycloneDX 1.5 SBOM generator for a bundle (versions from `tools.lock`, binary SHA-256 hashes) |
-| `.github/dependabot.yml` | Weekly Dependabot updates for Go modules and SHA-pinned GitHub Actions |
+| `.github/dependabot.yml` | Weekly Dependabot updates for Go modules, SHA-pinned GitHub Actions and Docker base images |
 | `examples/` | Runnable quickstart (`quickstart.sh`, `quickstart.ps1`), synthetic fixtures, captured transcript |
-| `docs/` | `agentsec-architecture.svg`, the diagram embedded in the README (keep it in sync with tool/recipe changes) |
+| `docs/` | `agentsec-architecture.svg`, `web.md` (web GUI + Docker guide), `web-ui.png` screenshot |
 | `integrations/` | MCP + skill integration guides and config snippets for Hermes, OpenClaw, NanoClaw and Open WebUI |
-| `.github/workflows/` | CI test matrix + bundle demo (doctor, smoke test, MCP smoke test, quickstart); release bundle workflow |
+| `.github/workflows/` | `ci` (tests, race, lint, 3-OS bundle demo), `docker` (image smoke + GHCR publish), `release` (bundles, SBOM, checksums, attestations) |
 
 ## Adding or updating a managed tool
 
@@ -72,6 +80,7 @@ To exercise against real tools locally, build or install the tools and point `AG
 
 - MCP tool logic lives in `internal/mcpserver`; CLI parsing for `agentsec mcp serve` lives in `cmd/agentsec/mcp.go`. Add tests for protocol behavior, tool metadata (`title`, `annotations`, `outputSchema`), `structuredContent`, `--read-only`/`--tools` filtering, argument validation, path-escape attempts (existing inputs, new outputs, symlinks) and HTTP auth/origin checks.
 - `scripts/mcp-smoke-test.py` is stdlib-only Python and must keep running against a real bundle in CI (`bundle-demo`). Update `EXPECTED_TOOLS`/`WRITE_TOOLS`, checks and the README/CHANGELOG/MCP help counts when tool names, schemas or results change. Re-verify against the official Python MCP SDK (`mcp` 2.4.0) when touching tool result shapes or protocol handling.
+- The web GUI auto-generates action forms from `ToolDefs()`/`inputSchema`; new tools or schema changes should also be checked in `internal/webui` tests and with `node --check internal/webui/static/app.js`. If the Docker image or web API changes, run the `docker` workflow's smoke steps locally (`docker build -t agentsec:ci .` and the container API checks) or rely on the `docker` CI job.
 - Platform snippets in `integrations/` describe other projects' configuration formats. Re-check them against the upstream docs before changing them, and say plainly what was tested on the AgentSec side versus what needs to be verified in the platform.
 
 ## Release integrity and CI
@@ -79,7 +88,8 @@ To exercise against real tools locally, build or install the tools and point `AG
 - `bundle-tools.sh` must keep failing closed: every downloaded release asset and source archive is checked against `tools.sha256`. Never add a download path that skips `verify_sha256`.
 - Generate a bundle SBOM with `scripts/make-sbom.py` when testing release packaging; the release workflow puts `sbom.cdx.json` inside each archive, uploads `*.cdx.json` beside the archives, includes them in `checksums.txt`, and attests all archives, SBOMs and `checksums.txt` with `actions/attest-build-provenance`.
 - GitHub Actions must stay pinned to full commit SHAs with a version comment. Dependabot updates the pins; do not replace them with floating tags.
-- CI runs `go vet`, `go test ./...` on Ubuntu/Windows/macOS, `go test -race` on Linux, `staticcheck v0.8.2`, `govulncheck v1.11.0`, and the bundle demo matrix (assembly with checksum verification, SBOM check, doctor, bundle smoke, MCP smoke, quickstart) on all three OSes. Keep those jobs green before tagging a release.
+- CI runs `go vet`, `go test ./...` on Ubuntu/Windows/macOS, `go test -race` on Linux, `staticcheck v0.8.2`, `govulncheck v1.11.0`, and the bundle demo matrix (assembly with checksum verification, SBOM check, doctor, bundle smoke, MCP smoke, quickstart) on all three OSes. The `docker` workflow builds the image and smoke-tests the container API on every push/PR; on `v*` tags it publishes multi-arch images to `ghcr.io/amirhosseing/agentsec` with SBOM and provenance. Keep those jobs green before tagging a release.
+- Release tags now trigger two workflows: `release` (bundles, SBOMs, checksums, attestations) and `docker` (image smoke + GHCR publish). Keep `Dockerfile`'s default `VERSION`, `compose.yaml`'s image tag and the README/docs version strings in sync with `internal/version/version.go` at release time.
 
 ## Quickstart, smoke test and fixtures
 
@@ -107,6 +117,8 @@ To exercise against real tools locally, build or install the tools and point `AG
 - [ ] Fake-tool/helper-process tests cover any new passthrough/recipe/doctor/MCP behavior.
 - [ ] `tools.lock`, `tools.sha256`, `bundle-tools.sh` and the SBOM generator match if a bundled version changed.
 - [ ] MCP smoke test, bundle smoke test and SBOM check pass against a freshly assembled bundle.
+- [ ] `node --check internal/webui/static/app.js` passes; web UI changes are checked in a browser and never use inline scripts/external assets.
+- [ ] Dockerfile / compose / web API changes pass the `docker` workflow smoke test.
 - [ ] GitHub Actions stay SHA-pinned; no secrets or `--token` values in documented examples.
 - [ ] No real tool inventories/configs, credentials or customer data included.
 

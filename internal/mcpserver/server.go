@@ -353,6 +353,26 @@ func (s *Server) Tools() []string {
 	return out
 }
 
+// ReadOnly reports whether the server runs in --read-only mode.
+func (s *Server) ReadOnly() bool { return s.opts.ReadOnly }
+
+// ToolDefs returns the definitions of all enabled tools in catalog order.
+func (s *Server) ToolDefs() []ToolDef { return s.toolDefs() }
+
+// CallTool invokes one enabled MCP tool by name with JSON arguments. It is the
+// same execution path used by the MCP transports (workspace confinement,
+// timeout, serialization, read-only filtering) and is reused by the web GUI.
+// The error is non-nil only for unknown or disabled tools.
+func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMessage) (CallResult, error) {
+	if !isKnownToolName(name) {
+		return CallResult{}, fmt.Errorf("unknown tool: %s", name)
+	}
+	if !s.enabled[name] {
+		return CallResult{}, fmt.Errorf("tool not enabled: %s (read-only mode or --tools filter)", name)
+	}
+	return s.callTool(ctx, name, rawArgs), nil
+}
+
 func objectSchema(properties map[string]any, required ...string) map[string]any {
 	schema := map[string]any{
 		"type":                 "object",

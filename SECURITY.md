@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.3.x | Yes (alpha) |
-| < 0.3 | No |
+| 0.4.x | Yes (alpha) |
+| < 0.4 | No |
 
 AgentSec is alpha software. Fixes are applied to the latest release and `main`.
 
@@ -41,12 +41,18 @@ You can expect acknowledgment within a few days and a coordinated disclosure tim
   - Bypassing `--read-only` or `--tools` filters (for example a writing tool exposed or callable when disabled), or bypassing `--token-file` / token mutual-exclusion checks; leaking token file contents in logs or tool output.
   - Tool argument injection through validated fields (`repo`, `query`, `fail_on`, `format`, enum values) or reporting exit 2 findings as a tool error (or a setup failure as findings).
   - Release integrity: SBOM content not matching the bundled binaries or `tools.lock`, missing/invalid build-provenance attestations, or a download path that bypasses `tools.sha256` verification.
+  - **Web GUI (`agentsec web`) and Docker image**:
+    - Auth bypass: calling `/api/tools` or `/api/tool/<name>` without the configured bearer token, token comparison leaks, token exposure in logs/output, or bypassing the non-loopback token requirement.
+    - Origin/CSRF issues in loopback-only mode (no token): cross-origin browser requests driving the API, or missing/weak CSP and security headers that allow script injection. Any XSS via tool output, tool descriptions, workspace paths or error messages (the UI must keep rendering dynamic data as text).
+    - Path confinement or filtering bypass through the web API: unknown/disabled tools callable in `--read-only`/`--tools` mode, workspace escapes, arbitrary file read/write, or any endpoint that executes commands outside `mcpserver.CallTool`.
+    - HTTP handling: bypassing the 1 MiB body cap, content-type check, timeouts, header limits, method restrictions, or `/healthz` leaking sensitive data.
+    - Docker image: running as root or with a shell, missing/incorrect nonroot ownership, writable root filesystem assumptions, leaked tokens in image layers or logs, missing healthcheck, or weakened `compose.yaml` hardening defaults.
 
 ## Out of scope
 
 - Vulnerabilities in the individual tools themselves (report to that tool's repository).
 - Vulnerabilities in third-party agent runtimes (Hermes, OpenClaw, NanoClaw, Open WebUI) or their MCP clients; report those upstream.
-- Documented limitations (launcher rather than code merge; pinned versions; no independent cosign-style signatures beyond GitHub build-provenance attestations yet; missing Windows arm64 bundle; MCP server is an allowlisted tool surface with path confinement, not an OS sandbox; HTTP transport has no built-in TLS, rate limiting or audit log; no platform-specific telemetry parsers for those four runtimes yet).
+- Documented limitations (launcher rather than code merge; pinned versions; no independent cosign-style signatures beyond GitHub build-provenance attestations yet; missing Windows arm64 bundle; MCP server and web GUI are allowlisted tool surfaces with path confinement, not an OS sandbox; HTTP transports have no built-in TLS, rate limiting or audit log; the web GUI has a single shared bearer token with no user accounts/OIDC/RBAC and exposes only the nine allowlisted tools; container image is not run in AgentSec's Docker CI on Windows/macOS hosts; no platform-specific telemetry parsers for those four runtimes yet).
 - Attacks requiring the operator to intentionally set `AGENTSEC_BIN_DIR` to an attacker-controlled directory, bind the MCP HTTP server to an untrusted network without a token/TLS/firewall, or point `--workspace` at a directory they do not trust the agent to read or modify.
 
 ## Safe harbor

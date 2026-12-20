@@ -69,9 +69,9 @@ Examples:
   agentsec mcp serve --http 127.0.0.1:8765 --token-file /run/secrets/agentsec-token --workspace /srv/workspace
 `
 
-// resolveMCPToken picks the HTTP bearer token: explicit --token, --token-file,
-// or AGENTSEC_MCP_TOKEN. The two flags are mutually exclusive.
-func resolveMCPToken(flagValue string, flagSet bool, fileValue string, fileSet bool) (string, error) {
+// resolveToken picks the HTTP bearer token: explicit --token, --token-file,
+// or the named environment variable. The two flags are mutually exclusive.
+func resolveToken(flagValue string, flagSet bool, fileValue string, fileSet bool, envName string) (string, error) {
 	if flagSet && fileSet {
 		return "", fmt.Errorf("--token and --token-file cannot be combined")
 	}
@@ -92,7 +92,13 @@ func resolveMCPToken(flagValue string, flagSet bool, fileValue string, fileSet b
 	if flagSet {
 		return strings.TrimSpace(flagValue), nil
 	}
-	return strings.TrimSpace(os.Getenv("AGENTSEC_MCP_TOKEN")), nil
+	return strings.TrimSpace(os.Getenv(envName)), nil
+}
+
+// resolveMCPToken picks the MCP bearer token: explicit --token, --token-file,
+// or AGENTSEC_MCP_TOKEN. The two flags are mutually exclusive.
+func resolveMCPToken(flagValue string, flagSet bool, fileValue string, fileSet bool) (string, error) {
+	return resolveToken(flagValue, flagSet, fileValue, fileSet, "AGENTSEC_MCP_TOKEN")
 }
 
 func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
