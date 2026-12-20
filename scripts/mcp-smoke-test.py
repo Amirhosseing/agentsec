@@ -22,6 +22,10 @@ import time
 import urllib.error
 import urllib.request
 
+# Talk to 127.0.0.1 directly: never route local requests through HTTP(S)_PROXY
+# or Windows registry proxy settings (hosted CI runners can have them set).
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 EXPECTED_TOOLS = {
     "agentsec_tools",
     "agentsec_doctor",
@@ -305,7 +309,7 @@ def http_post(url, payload, token=None, origin=None, content_type="application/j
     if origin is not None:
         req.add_header("Origin", origin)
     try:
-        with urllib.request.urlopen(req, timeout=240) as resp:
+        with DIRECT_OPENER.open(req, timeout=240) as resp:
             return resp.status, resp.read().decode("utf-8"), dict(resp.headers)
     except urllib.error.HTTPError as err:
         return err.code, err.read().decode("utf-8", "replace"), dict(err.headers)
@@ -316,7 +320,7 @@ def http_raw(url, method, token=None):
     if token is not None:
         req.add_header("Authorization", "Bearer " + token)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with DIRECT_OPENER.open(req, timeout=30) as resp:
             return resp.status, resp.read().decode("utf-8", "replace"), dict(resp.headers)
     except urllib.error.HTTPError as err:
         return err.code, err.read().decode("utf-8", "replace"), dict(err.headers)

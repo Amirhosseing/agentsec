@@ -49,10 +49,12 @@ func (s *Server) HTTPHandler(token string) http.Handler {
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if origin := r.Header.Get("Origin"); origin != "" && !loopbackOrigin(origin) {
+			drainRequestBody(w, r)
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}
 		if token != "" && !validBearer(r.Header.Get("Authorization"), token) {
+			drainRequestBody(w, r)
 			w.Header().Set("WWW-Authenticate", `Bearer realm="agentsec"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -61,6 +63,7 @@ func (s *Server) HTTPHandler(token string) http.Handler {
 		case http.MethodPost:
 			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || mediaType != "application/json" {
+				drainRequestBody(w, r)
 				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
 				return
 			}
@@ -129,6 +132,18 @@ func (s *Server) ServeHTTP(ctx context.Context, addr, token string, ready func(n
 		return nil
 	}
 	return err
+}
+
+// drainRequestBody consumes a bounded request body before an early error
+// response. If the handler replies and closes while a POST body is still in
+// flight, the OS can send a TCP reset that discards the response for clients
+// such as Python's urllib on Windows; reading the small body first avoids that
+// race without letting an unauthenticated caller stream unbounded data.
+func drainRequestBody(w http.ResponseWriter, r *http.Request) {
+	if r.Body == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, maxBodyBytes))
 }
 
 func validBearer(header, token string) bool {
