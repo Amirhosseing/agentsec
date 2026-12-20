@@ -7,7 +7,7 @@ Open WebUI's MCP connector is URL-based and uses **Streamable HTTP** (its MCP cl
 ```sh
 export AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)"
 # The token is read from AGENTSEC_MCP_TOKEN (or --token-file FILE), never from argv.
-# Add --read-only to expose only the seven read-only tools (no catalog/incident writes).
+# Add --read-only to expose only the ten read-only tools (no catalog/incident writes).
 /opt/agentsec/agentsec mcp serve --http 127.0.0.1:8765 \
   --workspace /srv/agent-workspace
 ```
@@ -23,8 +23,8 @@ export AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)"
    - **URL:** `http://127.0.0.1:8765/mcp` (or the reachable host/port);
    - **Auth:** Bearer token (or an `Authorization: Bearer <token>` header) with the value of `AGENTSEC_MCP_TOKEN`;
    - **Enable** the connection and grant access to the users/groups that should use it.
-3. Optionally restrict visible tools to a subset with Open WebUI's function-name filter (for example `agentsec_tools,agentsec_doctor,agentsec_validate_preflight,agentsec_trustgate_scan,agentsec_aig_analyze`) or run the server with `--read-only` so only the seven read-only tools exist.
-4. In a chat with tools enabled, ask: “Call `agentsec_doctor`”, “Use `agentsec_validate_preflight` on `agent-preflight/clean`” or “Run `agentsec_trustgate_scan` on `trustgate`.” Tool annotations mark the seven read-only tools (`readOnlyHint: true`), and every result carries `structuredContent` with exit code, error flag, text output and parsed report.
+3. Optionally restrict visible tools to a subset with Open WebUI's function-name filter (for example `agentsec_tools,agentsec_doctor,agentsec_validate_preflight,agentsec_trustgate_scan,agentsec_aig_analyze`) or run the server with `--read-only` so only the ten read-only tools exist.
+4. In a chat with tools enabled, ask: “Call `agentsec_doctor`”, “Use `agentsec_validate_preflight` on `agent-preflight/clean`” or “Run `agentsec_trustgate_scan` on `trustgate`.” Tool annotations mark the ten read-only tools (`readOnlyHint: true`), and every result carries `structuredContent` with exit code, error flag, text output and parsed report.
 
 ## Notes
 

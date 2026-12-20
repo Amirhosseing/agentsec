@@ -47,6 +47,11 @@ jobs:
         run: '"$(go env GOPATH)/bin/staticcheck" ./...'
       - name: govulncheck
         run: '"$(go env GOPATH)/bin/govulncheck" ./...'
+      - name: Syntax-check embedded web UI and Python scripts
+        run: |
+          node --check internal/webui/static/app.js
+          python3 -m py_compile scripts/mcp-smoke-test.py scripts/make-sbom.py
+          rm -rf scripts/__pycache__
 
   bundle-demo:
     name: bundle demo (${{ matrix.os }})

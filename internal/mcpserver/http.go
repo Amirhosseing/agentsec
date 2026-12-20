@@ -61,6 +61,12 @@ func (s *Server) HTTPHandler(token string) http.Handler {
 		}
 		switch r.Method {
 		case http.MethodPost:
+			if !s.AllowRequest() {
+				drainRequestBody(w, r)
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+				return
+			}
 			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || mediaType != "application/json" {
 				drainRequestBody(w, r)

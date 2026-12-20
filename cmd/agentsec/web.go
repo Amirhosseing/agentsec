@@ -27,14 +27,16 @@ Usage:
 Serve flags:
   --listen ADDR      listen address (default "127.0.0.1:8080")
   --workspace DIR    directory tools may access; every action path is relative to it (default ".")
-  --read-only        expose only the seven read-only tools (hide catalog/incident writes)
-  --tools NAMES      comma-separated allowlist of tool names to enable (default: all nine)
+  --read-only        expose only the ten read-only tools (hide catalog/incident writes)
+  --tools NAMES      comma-separated allowlist of tool names to enable (default: all twelve)
   --token TOKEN      require "Authorization: Bearer TOKEN" (or AGENTSEC_WEB_TOKEN).
                      Required when --listen is not a loopback address. Prefer --token-file or the
                      environment variable: --token is visible in process listings.
   --token-file FILE  read the bearer token from FILE (mutually exclusive with --token)
   --timeout DUR      per tool-call timeout as a Go duration (default 2m)
   --bin-dir DIR      directory containing the AgentSec tools (same as AGENTSEC_BIN_DIR)
+  --audit-log FILE   append one JSON line per tool call to FILE (tool, args, exit, error, duration)
+  --rate-limit N     cap tool-call requests per second (float; default 0 = unlimited)
 
 Healthcheck flags:
   --url URL          URL to probe (default "http://127.0.0.1:8080/healthz")
@@ -44,14 +46,21 @@ JSON API (all under the same origin as the GUI):
   GET  /healthz                 liveness probe {"ok":true,...} (public)
   GET  /api/tools               enabled tool definitions, workspace and server mode (auth)
   POST /api/tool/<name>         call one allowlisted tool with a JSON arguments object (auth)
+  POST /api/jobs                start an async tool call -> {"id": ...} (auth); stream progress at
+  GET  /api/jobs/<id>/events    Server-Sent Events: progress lines, result, done (auth)
+  DELETE /api/jobs/<id>         cancel a running job (auth)
+  GET  /api/workspace?path=DIR  list a workspace directory (auth)
+  POST /api/upload?path=FILE    upload a file (<= 2 MiB, octet-stream) into the workspace (auth, not read-only)
 
 Security model:
-  * Same nine allowlisted tools, workspace confinement, read-only mode, timeouts and
-    serialization as "agentsec mcp serve".
+  * Same twelve allowlisted tools, workspace confinement, read-only mode, timeouts and
+    locking as "agentsec mcp serve".
+  * --audit-log FILE appends one JSON line per tool call; --rate-limit N caps tool/upload requests per second.
   * HTTP defaults to loopback; a non-loopback listen without a token is refused at startup.
     Browser API requests without a token must be same-origin or loopback.
   * One embedded offline page: no CDN, no inline script, strict Content-Security-Policy,
-    1 MiB request-body cap, no-store API responses.
+    1 MiB JSON / 2 MiB upload body caps, no-store API responses.
+  * Jobs are in-memory and bounded (32 jobs, 2000 progress lines each); uploads stay inside --workspace.
 
 Examples:
   agentsec web --workspace /home/me/projects
@@ -80,6 +89,8 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	readOnly := false
 	var allowTools []string
 	timeout := 2 * time.Minute
+	auditLogPath := ""
+	rateLimit := 0.0
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		name := a
@@ -158,6 +169,25 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			opts.BinDir = val
+		case "--audit-log":
+			val, ok := mcpFlagValue(rest, &i, "--audit-log")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: web: --audit-log requires a file path")
+				return 1
+			}
+			auditLogPath = val
+		case "--rate-limit":
+			val, ok := mcpFlagValue(rest, &i, "--rate-limit")
+			if !ok {
+				fmt.Fprintln(env.stderr, "agentsec: web: --rate-limit requires a positive number")
+				return 1
+			}
+			f, err := parseRateLimit(val)
+			if err != nil {
+				fmt.Fprintf(env.stderr, "agentsec: web: %v\n", err)
+				return 1
+			}
+			rateLimit = f
 		default:
 			fmt.Fprintf(env.stderr, "agentsec: web: unknown argument %q\n", a)
 			return 1
@@ -179,6 +209,16 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		fmt.Fprintf(env.stderr, "agentsec: web: refusing to listen on non-loopback address %q without a token (--token-file FILE, --token, or AGENTSEC_WEB_TOKEN)\n", listen)
 		return 1
 	}
+	var auditLog io.Writer
+	if auditLogPath != "" {
+		f, err := openAuditLog(auditLogPath)
+		if err != nil {
+			fmt.Fprintf(env.stderr, "agentsec: web: open audit log: %v\n", err)
+			return 1
+		}
+		defer f.Close()
+		auditLog = f
+	}
 	srv, err := mcpserver.New(mcpserver.Options{
 		Workspace: workspace,
 		BinDir:    opts.BinDir,
@@ -188,6 +228,8 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		Timeout:   timeout,
 		ReadOnly:  readOnly,
 		Tools:     allowTools,
+		AuditLog:  auditLog,
+		RateLimit: rateLimit,
 	})
 	if err != nil {
 		fmt.Fprintf(env.stderr, "agentsec: web: %v\n", err)

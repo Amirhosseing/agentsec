@@ -34,6 +34,9 @@ EXPECTED_TOOLS = {
     "agentsec_preflight_detect_scan",
     "agentsec_mcpmap_plan",
     "agentsec_aig_analyze",
+    "agentsec_preflight_check",
+    "agentsec_catalog_list",
+    "agentsec_catalog_diff",
     "agentsec_run_catalog",
     "agentsec_run_incident",
 }
@@ -209,7 +212,7 @@ def test_stdio(as_binary, work):
             fail("%s annotations = %s" % (name, ann))
         if not tool.get("title") or (tool.get("outputSchema") or {}).get("type") != "object":
             fail("%s missing title or outputSchema" % name)
-    ok("tool annotations: 7 read-only + 2 writing, none destructive/open-world; outputSchema on all")
+    ok("tool annotations: 10 read-only + 2 writing, none destructive/open-world; outputSchema on all")
 
     report = check_common_result(client.call("agentsec_tools"))
     ok("agentsec_tools: %d/%d found (all bundled)" % (report["found"], report["total"]))
@@ -263,12 +266,28 @@ def test_stdio(as_binary, work):
         fail("mcpmap plan result: " + json.dumps(mp)[:600])
     ok("agentsec_mcpmap_plan: offline plan JSON parsed, exit_code=0, no requests possible (plan mode)")
 
+    pf = client.call("agentsec_preflight_check", {"path": "keycloak", "adapter": "keycloak"})
+    check_structured(pf, 0)
+    if pf.get("isError") or "keycloak/bootstrap-admin" not in pf["content"][0]["text"]:
+        fail("preflight check result: " + json.dumps(pf)[:700])
+    ok("agentsec_preflight_check: keycloak env checked, keycloak/bootstrap-admin finding in JSON report")
+
     text = parse_tool_json(client.call("agentsec_run_catalog", {"catalog": "catalog.json", "artifacts": ["demo-snapshot.json"]}))
     if "Sources: 1" not in text or "Catalog: " not in text or "[agentsec exit code: 0]" not in text:
         fail("run_catalog output: " + text)
     if not os.path.isfile(os.path.join(work, "catalog.json")):
         fail("run_catalog did not write catalog.json in the workspace")
     ok("agentsec_run_catalog: catalog.json written with 1 source")
+
+    cl = client.call("agentsec_catalog_list", {"catalog": "catalog.json", "kind": "agent"})
+    cl_sc = check_structured(cl, 0)
+    if cl.get("isError") or not cl_sc["report"]:
+        fail("catalog list result: " + json.dumps(cl)[:700])
+    diff = client.call("agentsec_catalog_diff", {"old_catalog": "catalog.json", "new_catalog": "catalog.json"})
+    check_structured(diff, 0)
+    if diff.get("isError"):
+        fail("catalog diff result: " + json.dumps(diff)[:700])
+    ok("agentsec_catalog_list + agentsec_catalog_diff: catalog queried and compared, JSON reports parsed")
 
     text = parse_tool_json(client.call("agentsec_run_incident", {"case": "case-demo", "out_dir": "incident-out"}))
     if "OK: 10/10 artifacts verified" not in text or "[agentsec exit code: 0]" not in text:
@@ -284,7 +303,7 @@ def test_stdio(as_binary, work):
         fail("stdio server exited with %s; stderr=%s" % (code, client.stderr_lines[-10:]))
     ok("stdio server exited cleanly when stdin closed")
 
-    # Read-only mode exposes 7 tools and rejects the two writing tools with JSON-RPC -32602.
+    # Read-only mode exposes 10 tools and rejects the two writing tools with JSON-RPC -32602.
     ro = StdioClient([as_binary, "mcp", "serve", "--read-only", "--workspace", work], cwd=work)
     ro.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "agentsec-mcp-smoke", "version": "1.0"}})
     ro.notify("notifications/initialized")
@@ -297,7 +316,7 @@ def test_stdio(as_binary, work):
         fail("read-only write call was not rejected: " + json.dumps(denied))
     if ro.close() != 0:
         fail("read-only stdio server did not exit cleanly")
-    ok("--read-only: 7 tools listed; agentsec_run_catalog rejected with -32602 'tool not enabled'")
+    ok("--read-only: 10 tools listed; agentsec_run_catalog rejected with -32602 'tool not enabled'")
 
 
 def http_post(url, payload, token=None, origin=None, content_type="application/json"):

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -200,6 +201,42 @@ func TestCaptureAndContext(t *testing.T) {
 	stdout, stderr, code = CaptureContext(cctx, r, helperArgs("echo", "never"), "")
 	if code != 124 || stdout != "" || !strings.Contains(stderr, "agentsec: canceled") {
 		t.Errorf("CaptureContext canceled = code %d out %q err %q", code, stdout, stderr)
+	}
+}
+
+func TestCaptureContextStream(t *testing.T) {
+	r := helperResolved(t)
+	var lines []string
+	var mu sync.Mutex
+	collect := func(line string) {
+		mu.Lock()
+		lines = append(lines, line)
+		mu.Unlock()
+	}
+	stdout, stderr, code := CaptureContextStream(context.Background(), r, helperArgs("echo", "stream", "line"), "", collect)
+	if code != 0 || strings.TrimSpace(stdout) != "stream line" || stderr != "" {
+		t.Errorf("stream echo = code %d out %q err %q", code, stdout, stderr)
+	}
+	if len(lines) != 1 || lines[0] != "stream line" {
+		t.Errorf("stream lines = %v", lines)
+	}
+	// A nil emitter delegates to CaptureContext (no added trailing newline).
+	stdout, _, code = CaptureContextStream(context.Background(), r, helperArgs("echo", "x"), "", nil)
+	if code != 0 || stdout != "x" {
+		t.Errorf("nil emitter = code %d out %q", code, stdout)
+	}
+	// Missing binary never calls the emitter.
+	called := false
+	stdout, stderr, code = CaptureContextStream(context.Background(), Resolved{Found: false, ErrorMessage: "gone"}, nil, "", func(string) { called = true })
+	if code != 1 || stderr != "gone" || called {
+		t.Errorf("missing = code %d out %q err %q called=%v", code, stdout, stderr, called)
+	}
+	// Context timeout kills the child and reports exit 124.
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	_, stderr, code = CaptureContextStream(ctx, r, helperArgs("sleep"), "", func(string) {})
+	if code != 124 || !strings.Contains(stderr, "timed out") {
+		t.Errorf("timeout = code %d err %q", code, stderr)
 	}
 }
 

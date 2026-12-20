@@ -12,7 +12,7 @@ mcp_servers:
     args: ["mcp", "serve", "--workspace", "/home/me/projects"]
     enabled: true
     timeout: 180
-    # Nine tools are available; prune this list to the subset Hermes should see.
+    # Twelve tools are available; prune this list to the subset Hermes should see.
     # Add "--read-only" to args to drop the two writing tools at the server.
     tools:
       include:
@@ -23,5 +23,8 @@ mcp_servers:
         - agentsec_preflight_detect_scan
         - agentsec_mcpmap_plan
         - agentsec_aig_analyze
+        - agentsec_preflight_check
+        - agentsec_catalog_list
+        - agentsec_catalog_diff
         - agentsec_run_catalog
         - agentsec_run_incident

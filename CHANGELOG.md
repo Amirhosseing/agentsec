@@ -13,6 +13,39 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Shell completion (`agentsec completions bash|zsh|fish|powershell`).
 - Windows arm64 bundle when all tools publish that asset.
 
+## [0.5.0] - 2026-12-20
+
+Web GUI v2 (live streamed progress, run cancellation, workspace browser/upload, report downloads), three new read-only MCP tools (12 tools total), optional audit logging and rate limiting, and concurrent read-only execution.
+
+### Added
+
+- **Three new read-only MCP tools** (shared by MCP stdio, MCP HTTP and the web API; **12 tools total: 10 read-only + 2 writing**, so all eight bundled tools now have at least one MCP action):
+  - `agentsec_preflight_check` — offline self-hosted stack config preflight (`preflight check -path <dir> -format json|text -fail-on none [-adapter NAME]`; `path` must exist inside the workspace, `adapter` is validated as a plain name). JSON reports are parsed into `structuredContent.report`.
+  - `agentsec_catalog_list` — query an existing agent catalog (`agent-catalog list --catalog <file> --out json|text`; optional `kind`, `text`, `source`, `exposed`, `limit` 0–1000) with parsed `report`.
+  - `agentsec_catalog_diff` — compare two catalog JSON files (`agent-catalog diff <old> <new> --out json|text`); exit code 2 (differences) is a successful result with `report`.
+- **Web GUI v2 (`agentsec web`)**:
+  - **Async jobs + live progress + cancel:** `POST /api/jobs {"tool","arguments"}` returns `202 {"id"}`; `GET /api/jobs/<id>/events` is a Server-Sent Events stream (`event: progress` with each JSON-encoded output line, `event: result` with the MCP `CallResult`, `event: done`), replaying lines for late subscribers; `DELETE /api/jobs/<id>` cancels the job's context (tool exits `124`, `canceled`, and the stream still ends with a result). In-memory store bounded to 32 jobs (oldest evicted/canceled) and 2000 lines per job; 128-bit random hex ids. The GUI streams with `fetch` + `ReadableStream` so the bearer token stays in the `Authorization` header, shows child tool/recipe output while running, and offers a **Cancel** button; synchronous `POST /api/tool/<name>` remains as a compatibility fallback.
+  - **Workspace browser + upload:** `GET /api/workspace?path=DIR` lists workspace directories (dirs first, hidden files included, symlinks reported but never followed, 1000-entry cap, `truncated` flag) through `mcpserver.ListWorkspace`; `POST /api/upload?path=FILE[&overwrite=1]` accepts a raw `application/octet-stream` body up to 2 MiB, requires an existing parent inside the workspace, refuses existing files unless `overwrite=1`, never follows or overwrites symlinks/directories (`mcpserver.PrepareUpload`), and returns `403` in `--read-only` mode. The GUI adds a read-only file browser with copy-path and an upload control.
+  - **Downloads:** result panel adds **Download output** (`.txt`) and **Download report JSON** (`.json`) client-side Blob downloads alongside copy; new action forms are generated from the schemas of the three new tools.
+- **Operations (`agentsec mcp serve` and `agentsec web`)**:
+  - `--audit-log FILE` appends one JSON line per tool call (`{time, tool, args (≤ 512 bytes), exit_code, is_error, duration_ms}`) to a file created with mode `0600`. Logging happens in `CallTool`, so stdio, Streamable HTTP and web calls are all covered; tokens and headers are never logged.
+  - `--rate-limit N` enables a token bucket (capacity `max(1, N)`, refill `N` tokens/second) on tool-call requests: MCP HTTP `POST /mcp` and the web `POST /api/tool/<name>`, `POST /api/jobs`, `DELETE /api/jobs/<id>` and `POST /api/upload`. Rejections drain the body and answer `429` with `Retry-After: 1`; metadata/listing/SSE GET requests are not throttled.
+  - **Concurrency:** `mcpserver.Server` now uses a `sync.RWMutex`; the ten read-only tools take the shared read lock and can run concurrently, while the two writing tools (`agentsec_run_catalog`, `agentsec_run_incident`) take the exclusive lock.
+  - **Streaming execution + shared API:** `toolset.CaptureContextStream` streams child stdout/stderr lines to a mutex-serialized emitter and still returns exit `124` on timeout/cancel; `mcpserver` exports `WithProgress(ctx, emit)`, `ToolDefs()`, `CallTool()`, `AllowRequest()`, `ListWorkspace()` and `PrepareUpload()`, and its MCP `tools/call` dispatch routes through `CallTool` so audit/progress/error mapping are shared.
+- **Tests and CI:**
+  - `internal/mcpserver`: tests for the three new tools (argument construction, JSON report parsing, exit 2 handling, validation failures, missing binaries), audit log JSONL records, rate limiting (`AllowRequest` + HTTP `429`/`Retry-After`), progress streaming (recipe step lines + child output from `WithProgress`), workspace listing/upload confinement.
+  - `internal/webui`: tests for `POST /api/jobs` (auth, validation, unknown/disabled tools, read-only rejection), SSE event delivery (`progress`/`result`/`done` + headers), `DELETE` cancel, workspace listing, upload (created/overwrite/type/2 MiB cap/traversal/read-only `403`), rate limiting and auth on every endpoint.
+  - `internal/toolset`: tests for `CaptureContextStream` (line streaming, nil emitter, missing binary, timeout exit `124`).
+  - `cmd/agentsec`: CLI flag error tests for `--audit-log` and `--rate-limit` on `web` and `mcp serve`; tool-count expectations updated to 12/10.
+  - `scripts/mcp-smoke-test.py` extended from 24 to **26 checks** (new tools `agentsec_preflight_check`, `agentsec_catalog_list`, `agentsec_catalog_diff`; `--read-only` now lists 10 tools).
+  - CI `lint` job now runs `node --check internal/webui/static/app.js` and `python3 -m py_compile` on the scripts; the Docker `image-smoke` job additionally exercises `/api/workspace`, an SSE job stream and a headless Chrome DOM render of the GUI (stack health 8/8, action forms incl. catalog actions, auth overlay hidden).
+- **Docs:** `docs/web.md` rewritten for GUI v2 (new flags, jobs/SSE/workspace/upload API reference, security model, limits), README updated for 12 tools and GUI v2, integration guides/snippets updated to 12 tools and the new flags, architecture diagram version pill bumped.
+
+### Changed
+
+- Version bumped to **0.5.0**; Dockerfile default `VERSION`, `compose.yaml` image tag and docs use `ghcr.io/amirhosseing/agentsec:0.5.0`.
+- `mcpserver.CallTool` error strings are now `unknown tool: <name>` / `tool not enabled: <name>` and `tools/call` dispatch shares that path.
+
 ## [0.4.0] - 2026-12-20
 
 A browser web GUI and an official Docker image on top of the same nine-tool, workspace-confined MCP tool layer.
@@ -142,7 +175,8 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.2.0

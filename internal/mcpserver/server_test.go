@@ -789,7 +789,7 @@ func TestToolFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := list(ro)
-	if len(names) != 7 {
+	if len(names) != 10 {
 		t.Fatalf("read-only tools = %v", names)
 	}
 	for _, n := range names {
@@ -987,12 +987,102 @@ func TestNewReadOnlyScanTools(t *testing.T) {
 		}
 	}
 
+	// --- preflight check (self-hosted stack configs) ---
+	mustWrite(t, filepath.Join(ws, "stack", "keycloak.env"), "KC_DB=postgres\n")
+	stdout, stderr, code = `{"schema":"preflight.report/v1","findings":[{"rule_id":"keycloak/bootstrap-admin"}]}`, "", 0
+	res = call("agentsec_preflight_check", map[string]any{"path": "stack", "adapter": "keycloak"})
+	if res.IsError {
+		t.Fatalf("preflight check error: %s", res.Content[0].Text)
+	}
+	wantArgs = []string{"check", "-path", filepath.Join(root, "stack"), "-format", "json", "-fail-on", "none", "-adapter", "keycloak"}
+	if len(*calls) != 1 || (*calls)[0].tool != "preflight" || !equalArgs((*calls)[0].args, wantArgs) {
+		t.Errorf("preflight args = %+v, want %v", *calls, wantArgs)
+	}
+	if res.StructuredContent.(map[string]any)["report"].(map[string]any)["schema"] != "preflight.report/v1" {
+		t.Errorf("preflight structuredContent = %v", res.StructuredContent)
+	}
+	stdout, stderr, code = "preflight text report\n", "", 0
+	res = call("agentsec_preflight_check", map[string]any{"path": ".", "format": "text"})
+	if res.IsError || res.StructuredContent.(map[string]any)["report"] != nil || !strings.Contains(res.Content[0].Text, "preflight text report") {
+		t.Errorf("preflight text result = %v / %s", res.IsError, res.Content[0].Text)
+	}
+	if got := (*calls)[0].args; !equalArgs(got, []string{"check", "-path", root, "-format", "text", "-fail-on", "none"}) {
+		t.Errorf("preflight text args = %v", got)
+	}
+	stdout, stderr, code = "boom", "", 1
+	if res = call("agentsec_preflight_check", map[string]any{"path": "."}); !res.IsError {
+		t.Errorf("preflight exit 1 should be an error: %s", res.Content[0].Text)
+	}
+	for _, bad := range []map[string]any{
+		{"path": "missing"}, {"path": "../x"}, {"path": ".", "adapter": "Bad Adapter"}, {"path": ".", "adapter": "../x"},
+		{"path": ".", "format": "html"}, {"path": ".", "unknown": 1}, {},
+	} {
+		if r := call("agentsec_preflight_check", bad); !r.IsError {
+			t.Errorf("preflight args %v should fail: %s", bad, r.Content[0].Text)
+		}
+	}
+
+	// --- catalog list + diff ---
+	mustWrite(t, filepath.Join(ws, "catalog.json"), `{"schema":"agent-catalog/v1","entries":[]}`)
+	mustWrite(t, filepath.Join(ws, "catalog2.json"), `{"schema":"agent-catalog/v1","entries":[]}`)
+	stdout, stderr, code = `{"schema":"agent-catalog.list/v1","entries":[{"id":"agent:demo"}]}`, "", 0
+	res = call("agentsec_catalog_list", map[string]any{"catalog": "catalog.json", "kind": "agent", "text": "release-agent", "source": "mcpmap", "exposed": true, "limit": 5})
+	if res.IsError {
+		t.Fatalf("catalog list error: %s", res.Content[0].Text)
+	}
+	wantArgs = []string{"list", "--catalog", filepath.Join(root, "catalog.json"), "--out", "json", "--kind", "agent", "--text", "release-agent", "--source", "mcpmap", "--exposed", "--limit", "5"}
+	if len(*calls) != 1 || (*calls)[0].tool != "catalog" || !equalArgs((*calls)[0].args, wantArgs) {
+		t.Errorf("catalog list args = %+v, want %v", *calls, wantArgs)
+	}
+	if res.StructuredContent.(map[string]any)["report"].(map[string]any)["schema"] != "agent-catalog.list/v1" {
+		t.Errorf("catalog list structuredContent = %v", res.StructuredContent)
+	}
+	for _, bad := range []map[string]any{
+		{}, {"catalog": "missing.json"}, {"catalog": "../catalog.json"},
+		{"catalog": "catalog.json", "kind": "tool"}, {"catalog": "catalog.json", "text": "-flag"},
+		{"catalog": "catalog.json", "source": "-flag"}, {"catalog": "catalog.json", "limit": 5000},
+		{"catalog": "catalog.json", "limit": -1}, {"catalog": "catalog.json", "unknown": true},
+	} {
+		if r := call("agentsec_catalog_list", bad); !r.IsError {
+			t.Errorf("catalog list args %v should fail: %s", bad, r.Content[0].Text)
+		}
+	}
+	stdout, stderr, code = `{"schema":"agent-catalog.diff/v1","added":1}`, "", 2
+	res = call("agentsec_catalog_diff", map[string]any{"old_catalog": "catalog.json", "new_catalog": "catalog2.json"})
+	if res.IsError {
+		t.Fatalf("catalog diff error: %s", res.Content[0].Text)
+	}
+	wantArgs = []string{"diff", filepath.Join(root, "catalog.json"), filepath.Join(root, "catalog2.json"), "--out", "json"}
+	if len(*calls) != 1 || (*calls)[0].tool != "catalog" || !equalArgs((*calls)[0].args, wantArgs) {
+		t.Errorf("catalog diff args = %+v, want %v", *calls, wantArgs)
+	}
+	sc = res.StructuredContent.(map[string]any)
+	if sc["exit_code"].(float64) != 2 || sc["is_error"] != false || sc["report"].(map[string]any)["added"].(float64) != 1 {
+		t.Errorf("catalog diff structuredContent = %v", sc)
+	}
+	stdout, stderr, code = "diff text\n", "", 2
+	res = call("agentsec_catalog_diff", map[string]any{"old_catalog": "catalog.json", "new_catalog": "catalog2.json", "format": "text"})
+	if res.IsError || res.StructuredContent.(map[string]any)["report"] != nil || !strings.HasSuffix(res.Content[0].Text, "[agentsec exit code: 2]") {
+		t.Errorf("catalog diff text = %v / %s", res.IsError, res.Content[0].Text)
+	}
+	for _, bad := range []map[string]any{
+		{}, {"old_catalog": "catalog.json"}, {"old_catalog": "missing.json", "new_catalog": "catalog.json"},
+		{"old_catalog": "catalog.json", "new_catalog": "../catalog.json"}, {"old_catalog": "catalog.json", "new_catalog": "catalog2.json", "format": "html"},
+	} {
+		if r := call("agentsec_catalog_diff", bad); !r.IsError {
+			t.Errorf("catalog diff args %v should fail: %s", bad, r.Content[0].Text)
+		}
+	}
+
 	// Missing tools report clearly.
 	for tool, toolName := range map[string]string{
 		"agentsec_trustgate_scan":        "trustgate",
 		"agentsec_preflight_detect_scan": "preflight-detect",
 		"agentsec_mcpmap_plan":           "mcpmap",
 		"agentsec_aig_analyze":           "aig",
+		"agentsec_preflight_check":       "preflight",
+		"agentsec_catalog_list":          "catalog",
+		"agentsec_catalog_diff":          "catalog",
 	} {
 		s2, _ := testServer(t, ws, toolName)
 		args := map[string]any{
@@ -1000,11 +1090,121 @@ func TestNewReadOnlyScanTools(t *testing.T) {
 			"agentsec_preflight_detect_scan": map[string]any{"path": "traces.jsonl"},
 			"agentsec_mcpmap_plan":           map[string]any{"scope": "scope.yaml"},
 			"agentsec_aig_analyze":           map[string]any{"snapshot": "snapshot.json"},
+			"agentsec_preflight_check":       map[string]any{"path": "."},
+			"agentsec_catalog_list":          map[string]any{"catalog": "catalog.json"},
+			"agentsec_catalog_diff":          map[string]any{"old_catalog": "catalog.json", "new_catalog": "catalog2.json"},
 		}[tool]
 		r := callTool(t, s2, tool, args)
 		if !r.IsError || !strings.Contains(r.Content[0].Text, "required tool not installed: "+toolName) {
 			t.Errorf("%s missing tool = %v", tool, r.Content[0].Text)
 		}
+	}
+}
+
+func TestAuditLogRateLimitAndProgress(t *testing.T) {
+	// Audit log: one JSON line per call, with exit code, error flag, args and duration.
+	ws := t.TempDir()
+	var audit bytes.Buffer
+	srv, err := New(Options{Workspace: ws, BinDir: t.TempDir(), Timeout: 5 * time.Second, AuditLog: &audit, RateLimit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.CallTool(context.Background(), "agentsec_tools", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.CallTool(context.Background(), "agentsec_validate_preflight", []byte(`{"path":"../escape"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.CallTool(context.Background(), "nope", []byte(`{}`)); err == nil {
+		t.Error("unknown tool should return an error")
+	}
+	lines := strings.Split(strings.TrimSpace(audit.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("audit lines = %d: %q", len(lines), audit.String())
+	}
+	var entry struct {
+		Time       string `json:"time"`
+		Tool       string `json:"tool"`
+		Args       string `json:"args"`
+		ExitCode   int    `json:"exit_code"`
+		IsError    bool   `json:"is_error"`
+		DurationMS int64  `json:"duration_ms"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &entry); err != nil {
+		t.Fatalf("audit line 0: %v", err)
+	}
+	if entry.Tool != "agentsec_tools" || entry.ExitCode != 0 || entry.IsError || entry.Time == "" || !strings.Contains(entry.Args, "{}") {
+		t.Errorf("audit entry 0 = %+v", entry)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &entry); err != nil {
+		t.Fatalf("audit line 1: %v", err)
+	}
+	if entry.Tool != "agentsec_validate_preflight" || entry.ExitCode != 1 || !entry.IsError || !strings.Contains(entry.Args, "../escape") {
+		t.Errorf("audit entry 1 = %+v", entry)
+	}
+
+	// Rate limit: 1 token bucket, first call allowed, immediate second call denied.
+	first := os.Getenv("AGENTSEC_TEST_RATE")
+	_ = first
+	// RateLimiter unit check uses a fresh server to avoid consuming the audit test's tokens.
+	srv2, err := New(Options{Workspace: ws, BinDir: t.TempDir(), RateLimit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !srv2.AllowRequest() {
+		t.Error("first request should be allowed")
+	}
+	if srv2.AllowRequest() {
+		t.Error("second immediate request should be rate limited")
+	}
+	srv3, _ := New(Options{Workspace: ws, BinDir: t.TempDir()})
+	for i := 0; i < 5; i++ {
+		if !srv3.AllowRequest() {
+			t.Errorf("rate limit should be disabled by default (call %d)", i)
+		}
+	}
+	// HTTP handler returns 429 with Retry-After once the bucket is empty.
+	httpSrv := httptest.NewServer(srv2.HTTPHandler(""))
+	defer httpSrv.Close()
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	post := func() *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	if resp := post(); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "1" {
+		t.Errorf("rate-limited HTTP = %d retry=%q, want 429", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+
+	// Progress streaming: recipe step lines and child tool lines reach the emitter.
+	ps, _ := testServer(t, ws)
+	mustMkdir(t, filepath.Join(ps.Workspace(), "clean"))
+	mustWrite(t, filepath.Join(ps.Workspace(), "clean", ".mcp.json"), `{"mcpServers":{}}`)
+	ps.streamExecFn = func(ctx context.Context, res toolset.Resolved, args []string, dir string, emit func(string)) (string, string, int) {
+		emit("child progress line")
+		return "child output\n", "", 0
+	}
+	var progress []string
+	res, err := ps.CallTool(WithProgress(context.Background(), func(line string) { progress = append(progress, line) }), "agentsec_validate_preflight", []byte(`{"path":"clean"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("progress call failed: %s", res.Content[0].Text)
+	}
+	joined := strings.Join(progress, "\n")
+	for _, want := range []string{"[1/1] agentsec agent-preflight check -path", "child progress line"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("progress missing %q: %v", want, progress)
+		}
+	}
+	if strings.Contains(joined, "{\n") || len(progress) < 2 {
+		t.Errorf("unexpected progress lines: %v", progress)
 	}
 }
 

@@ -38,15 +38,57 @@
       <section class="hero card">
         <div>
           <h1>Agent Security Stack</h1>
-          <p class="muted">Offline security checks for AI agents, MCP servers and CI-to-cloud identity — through the same nine allowlisted tools exposed over MCP. Every path is relative to the workspace.</p>
+          <p class="muted">Offline security checks for AI agents, MCP servers and CI-to-cloud identity — through the same twelve allowlisted tools exposed over MCP. Every path is relative to the workspace.</p>
         </div>
         <div class="workspace">
           <span class="label">Workspace</span>
           <code id="workspace"></code>
+          <button id="browse-toggle" class="btn small ghost" type="button">Browse files</button>
         </div>
       </section>
 
       <div id="banner" class="banner hidden" role="status"></div>
+
+      <section id="browser-section" class="hidden">
+        <div class="section-head">
+          <h2>Workspace files</h2>
+          <span class="muted">Read-only browser · paths are relative to the workspace</span>
+        </div>
+        <div class="card browser-card">
+          <div class="browser-bar">
+            <button id="browser-up" class="btn small" type="button">Up</button>
+            <button id="browser-refresh" class="btn small" type="button">Refresh</button>
+            <code id="browser-path" class="browser-path">/</code>
+            <span class="browser-upload" id="upload-controls">
+              <input type="file" id="upload-file">
+              <button id="upload-btn" class="btn small primary" type="button">Upload</button>
+            </span>
+          </div>
+          <p id="upload-status" class="muted browser-status"></p>
+          <div id="browser-list" class="browser-list"></div>
+        </div>
+      </section>
+
+      <section id="result-section" class="hidden">
+        <div class="section-head">
+          <h2 id="result-title">Result</h2>
+          <div class="result-meta">
+            <span id="result-badge" class="pill">idle</span>
+            <span id="result-time" class="muted"></span>
+            <button id="cancel-run" class="btn ghost hidden" type="button">Cancel</button>
+            <button id="copy-output" class="btn ghost" type="button">Copy output</button>
+            <button id="download-output" class="btn ghost" type="button">Download output</button>
+            <button id="download-report" class="btn ghost hidden" type="button">Download report JSON</button>
+          </div>
+        </div>
+        <div class="card result-card">
+          <pre id="result-output" class="output"></pre>
+          <details id="report-details" class="report-details hidden">
+            <summary>Structured report (JSON)</summary>
+            <pre id="result-report" class="output"></pre>
+          </details>
+        </div>
+      </section>
 
       <section>
         <div class="section-head">
@@ -78,23 +120,6 @@
         <div id="actions-grid" class="grid actions"></div>
       </section>
 
-      <section id="result-section" class="hidden">
-        <div class="section-head">
-          <h2 id="result-title">Result</h2>
-          <div class="result-meta">
-            <span id="result-badge" class="pill">idle</span>
-            <span id="result-time" class="muted"></span>
-            <button id="copy-output" class="btn ghost" type="button">Copy output</button>
-          </div>
-        </div>
-        <div class="card result-card">
-          <pre id="result-output" class="output"></pre>
-          <details id="report-details" class="report-details hidden">
-            <summary>Structured report (JSON)</summary>
-            <pre id="result-report" class="output"></pre>
-          </details>
-        </div>
-      </section>
     </main>
 
     <footer class="footer muted">AgentSec Web · offline · tools never use a shell · paths confined to the workspace</footer>

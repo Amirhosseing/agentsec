@@ -152,6 +152,13 @@ func TestWebCLI(t *testing.T) {
 		{[]string{"web", "--workspace", missingDir}, "workspace"},
 		{[]string{"web", "--workspace="}, "requires a directory"},
 		{[]string{"web", "--listen", "127.0.0.1:0", "--read-only", "--tools", "agentsec_run_catalog"}, "disabled by --read-only"},
+		{[]string{"web", "--audit-log"}, "requires a file path"},
+		{[]string{"web", "--audit-log="}, "requires a file path"},
+		{[]string{"web", "--rate-limit"}, "requires a positive number"},
+		{[]string{"web", "--rate-limit", "0"}, "invalid rate limit"},
+		{[]string{"web", "--rate-limit", "-1"}, "invalid rate limit"},
+		{[]string{"web", "--rate-limit", "nope"}, "invalid rate limit"},
+		{[]string{"web", "--rate-limit", "NaN"}, "invalid rate limit"},
 		{[]string{"web", "--bogus"}, "unknown argument"},
 		{[]string{"web", "extra"}, "unknown argument"},
 	}
@@ -202,6 +209,10 @@ func TestMCPCLI(t *testing.T) {
 		{[]string{"mcp", "serve", "--token-file"}, "requires a path"},
 		{[]string{"mcp", "serve", "--http", "0.0.0.0:0", "--token-file", filepath.Join(t.TempDir(), "missing-token")}, "read token file"},
 		{[]string{"mcp", "serve", "--http", "0.0.0.0:0", "--token", "a", "--token-file", "b"}, "cannot be combined"},
+		{[]string{"mcp", "serve", "--audit-log"}, "requires a file path"},
+		{[]string{"mcp", "serve", "--rate-limit"}, "requires a positive number"},
+		{[]string{"mcp", "serve", "--rate-limit", "0"}, "invalid rate limit"},
+		{[]string{"mcp", "serve", "--rate-limit", "abc"}, "invalid rate limit"},
 	}
 	for _, c := range cases {
 		errBuf.Reset()
@@ -270,7 +281,7 @@ func TestMCPCLI(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("restricted stdio serve exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(errBuf.String(), "read-only, 2/9 tools") {
+	if !strings.Contains(errBuf.String(), "read-only, 2/12 tools") {
 		t.Errorf("restricted startup log = %q", errBuf.String())
 	}
 	lines = strings.Split(strings.TrimSpace(out.String()), "\n")

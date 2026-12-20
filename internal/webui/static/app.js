@@ -2,6 +2,7 @@
 
 (function () {
   const TOKEN_KEY = "agentsec.web.token";
+  const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
   const state = {
     token: "",
     version: "",
@@ -9,6 +10,13 @@
     readOnly: false,
     defs: [],
     lastOutput: "",
+    lastReport: null,
+    lastTool: "agentsec",
+    currentJobId: null,
+    currentAbort: null,
+    progressLines: 0,
+    browserOpen: false,
+    browserPath: ".",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -64,10 +72,15 @@
     return node;
   }
 
+  function authHeaders(extra) {
+    const headers = Object.assign({}, extra || {});
+    if (state.token) headers["Authorization"] = "Bearer " + state.token;
+    return headers;
+  }
+
   async function api(path, options) {
     options = options || {};
-    const headers = Object.assign({}, options.headers || {});
-    if (state.token) headers["Authorization"] = "Bearer " + state.token;
+    const headers = authHeaders(options.headers);
     const init = { method: options.method || (options.body !== undefined ? "POST" : "GET"), headers };
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -151,17 +164,45 @@
     if (exitCode === 0) return { cls: "ok", label: "exit 0 · OK" };
     if (exitCode === 1) return { cls: "warn", label: "exit 1 · findings or error" };
     if (exitCode === 2) return { cls: "warn", label: "exit 2 · findings" };
-    if (exitCode === 124) return { cls: "err", label: "exit 124 · timeout" };
+    if (exitCode === 124) return { cls: "err", label: "exit 124 · canceled or timeout" };
     return { cls: "", label: "exit " + exitCode };
   }
 
-  function showResult(title, result, elapsedMs) {
+  function safeName(name) {
+    return String(name || "agentsec").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "agentsec";
+  }
+
+  function downloadText(filename, text, mime) {
+    const blob = new Blob([text], { type: mime || "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  function setResultButtons(stateName) {
+    const running = stateName === "running";
+    $("cancel-run").classList.toggle("hidden", !running);
+    $("copy-output").disabled = running || !state.lastOutput;
+    $("download-output").disabled = running || !state.lastOutput;
+    $("download-report").classList.toggle("hidden", running || !state.lastReport);
+  }
+
+  function showResult(title, result, elapsedMs, toolName) {
     state.lastOutput = textOf(result);
+    const sc = (result && result.structuredContent) || {};
+    state.lastReport = sc.report !== undefined && sc.report !== null ? sc.report : null;
+    state.lastTool = toolName || sc.tool || "agentsec";
+    state.currentJobId = null;
+    state.currentAbort = null;
     $("result-section").classList.remove("hidden");
     $("result-title").textContent = title;
     const badge = $("result-badge");
     badge.className = "pill";
-    const sc = (result && result.structuredContent) || {};
     if (result && result.isError) {
       badge.classList.add("err");
       badge.textContent = "tool error" + (sc.exit_code !== undefined ? " · exit " + sc.exit_code : "");
@@ -176,37 +217,169 @@
     $("result-time").textContent = elapsedMs !== undefined ? elapsedMs + " ms" : "";
     $("result-output").textContent = state.lastOutput;
     const details = $("report-details");
-    if (sc.report !== undefined && sc.report !== null) {
-      $("result-report").textContent = JSON.stringify(sc.report, null, 2);
+    if (state.lastReport !== null) {
+      $("result-report").textContent = JSON.stringify(state.lastReport, null, 2);
       details.classList.remove("hidden");
       details.open = false;
     } else {
       $("result-report").textContent = "";
       details.classList.add("hidden");
     }
-    $("copy-output").disabled = !state.lastOutput;
+    setResultButtons("done");
     $("result-section").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function showResultError(title, message) {
-    showResult(title, { isError: true, content: [{ type: "text", text: message }] }, undefined);
+    showResult(title, { isError: true, content: [{ type: "text", text: message }] }, undefined, state.lastTool);
+  }
+
+  function showRunning(title, toolName) {
+    state.lastOutput = "";
+    state.lastReport = null;
+    state.lastTool = toolName || "agentsec";
+    state.progressLines = 0;
+    $("result-section").classList.remove("hidden");
+    $("result-title").textContent = title;
+    const badge = $("result-badge");
+    badge.className = "pill running";
+    badge.textContent = "running…";
+    $("result-time").textContent = "";
+    $("result-output").textContent = "Starting…\n";
+    $("report-details").classList.add("hidden");
+    setResultButtons("running");
+    $("result-section").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function appendProgressLine(line) {
+    const out = $("result-output");
+    if (state.progressLines === 0) out.textContent = "";
+    if (state.progressLines > 4000) return;
+    state.progressLines += 1;
+    out.textContent += line + "\n";
+    out.scrollTop = out.scrollHeight;
+  }
+
+  // Stream Server-Sent Events from /api/jobs/<id>/events using fetch so the
+  // bearer token can be sent in the Authorization header.
+  async function streamJob(jobId, onLine) {
+    const controller = new AbortController();
+    state.currentAbort = controller;
+    let resp;
+    try {
+      resp = await fetch("/api/jobs/" + encodeURIComponent(jobId) + "/events", {
+        headers: authHeaders(),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return null;
+      throw err;
+    }
+    if (resp.status === 401) {
+      const e = new Error("unauthorized");
+      e.unauthorized = true;
+      throw e;
+    }
+    if (!resp.ok || !resp.body) {
+      throw new Error("event stream failed with HTTP " + resp.status);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let result = null;
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        let idx;
+        while ((idx = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          let event = "message";
+          let data = "";
+          for (const rawLine of frame.split("\n")) {
+            if (rawLine.startsWith("event:")) event = rawLine.slice(6).trim();
+            else if (rawLine.startsWith("data:")) data += rawLine.slice(5).trim();
+          }
+          if (!data) continue;
+          let parsed;
+          try {
+            parsed = JSON.parse(data);
+          } catch (err) {
+            continue;
+          }
+          if (event === "progress" && typeof parsed === "string") {
+            onLine(parsed);
+          } else if (event === "result") {
+            result = parsed;
+          } else if (event === "done") {
+            try {
+              await reader.cancel();
+            } catch (err) {
+              /* ignore */
+            }
+            return result;
+          }
+        }
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return null;
+      throw err;
+    }
+    return result;
   }
 
   async function runTool(name, title, args) {
     const started = performance.now();
     const elapsed = () => Math.round(performance.now() - started);
+    showRunning(title, name);
+    let job;
     try {
-      const res = await api("/api/tool/" + encodeURIComponent(name), { body: args || {} });
-      showResult(title, res, elapsed());
-      return res;
+      job = await api("/api/jobs", { body: { tool: name, arguments: args || {} } });
     } catch (err) {
       if (err.unauthorized) {
         showAuth("That token was rejected. Enter a valid token to continue.");
         return null;
       }
-      showResultError(title, err.message || String(err));
+      if (err.status !== 404 && err.status !== 405) {
+        showResultError(title, err.message || String(err));
+        return null;
+      }
+      // Server without the async jobs API: fall back to the synchronous call.
+      try {
+        const res = await api("/api/tool/" + encodeURIComponent(name), { body: args || {} });
+        showResult(title, res, elapsed(), name);
+        return res;
+      } catch (err2) {
+        if (err2.unauthorized) {
+          showAuth("That token was rejected. Enter a valid token to continue.");
+          return null;
+        }
+        showResultError(title, err2.message || String(err2));
+        return null;
+      }
+    }
+    state.currentJobId = job.id;
+    $("cancel-run").classList.remove("hidden");
+    $("cancel-run").disabled = false;
+    let result = null;
+    try {
+      result = await streamJob(job.id, appendProgressLine);
+    } catch (err) {
+      if (err.unauthorized) {
+        showAuth("That token was rejected. Enter a valid token to continue.");
+        return null;
+      }
+      showResultError(title, "Progress stream failed: " + (err.message || String(err)));
       return null;
     }
+    if (result) {
+      showResult(title, result, elapsed(), name);
+    } else if (state.currentJobId) {
+      // Canceled client-side before a result arrived.
+      showResultError(title, "Run canceled before a result was received.");
+    }
+    return result;
   }
 
   // ---------------------------------------------------------------------
@@ -253,6 +426,125 @@
   }
 
   // ---------------------------------------------------------------------
+  // Workspace browser + upload
+  // ---------------------------------------------------------------------
+
+  function formatBytes(n) {
+    if (typeof n !== "number") return "";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
+    return (n / (1024 * 1024)).toFixed(1) + " MiB";
+  }
+
+  function renderBrowser(entries, truncated) {
+    const list = $("browser-list");
+    list.textContent = "";
+    if (!entries || entries.length === 0) {
+      list.appendChild(el("div", { class: "browser-empty muted", text: "Empty directory." }));
+      return;
+    }
+    for (const e of entries) {
+      const row = el("div", { class: "browser-row" });
+      if (e.dir) {
+        const open = el("button", { class: "browser-name dir", type: "button", text: e.name + "/" });
+        open.addEventListener("click", () => loadWorkspace(e.path));
+        row.appendChild(open);
+        row.appendChild(el("span", { class: "muted", text: "folder" }));
+      } else {
+        row.appendChild(el("span", { class: "browser-name", text: e.name + (e.symlink ? " (symlink)" : "") }));
+        row.appendChild(el("span", { class: "muted", text: e.symlink ? "not followed" : formatBytes(e.size) }));
+        if (!e.symlink) {
+          const copy = el("button", { class: "btn small ghost", type: "button", text: "Copy path" });
+          copy.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(e.path);
+              copy.textContent = "Copied";
+              setTimeout(() => { copy.textContent = "Copy path"; }, 1200);
+            } catch (err) {
+              $("upload-status").textContent = "Path: " + e.path;
+            }
+          });
+          row.appendChild(copy);
+        }
+      }
+      list.appendChild(row);
+    }
+    if (truncated) {
+      list.appendChild(el("div", { class: "browser-empty muted", text: "… list truncated at 1000 entries" }));
+    }
+  }
+
+  async function loadWorkspace(path) {
+    try {
+      const data = await api("/api/workspace?path=" + encodeURIComponent(path || "."));
+      state.browserPath = data.path || ".";
+      $("browser-path").textContent = state.browserPath === "." ? "/ (workspace root)" : "/" + state.browserPath;
+      $("browser-up").disabled = state.browserPath === ".";
+      renderBrowser(data.entries, data.truncated);
+    } catch (err) {
+      if (err.unauthorized) {
+        showAuth("");
+        return;
+      }
+      $("upload-status").textContent = "Cannot list workspace: " + (err.message || String(err));
+    }
+  }
+
+  async function toggleBrowser() {
+    state.browserOpen = !state.browserOpen;
+    $("browser-section").classList.toggle("hidden", !state.browserOpen);
+    $("browse-toggle").textContent = state.browserOpen ? "Hide files" : "Browse files";
+    if (state.browserOpen) {
+      $("upload-controls").classList.toggle("hidden", state.readOnly);
+      await loadWorkspace(state.browserPath || ".");
+    }
+  }
+
+  async function uploadFile() {
+    const input = $("upload-file");
+    const status = $("upload-status");
+    const file = input.files && input.files[0];
+    if (!file) {
+      status.textContent = "Choose a file first.";
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      status.textContent = "File is larger than the 2 MiB upload limit.";
+      return;
+    }
+    const rel = state.browserPath === "." ? file.name : state.browserPath + "/" + file.name;
+    status.textContent = "Uploading " + rel + "…";
+    let resp;
+    try {
+      resp = await fetch("/api/upload?path=" + encodeURIComponent(rel), {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/octet-stream" }),
+        body: await file.arrayBuffer(),
+      });
+    } catch (err) {
+      status.textContent = "Upload failed: " + (err.message || String(err));
+      return;
+    }
+    let data = {};
+    try {
+      data = await resp.json();
+    } catch (err) {
+      data = {};
+    }
+    if (resp.status === 401) {
+      showAuth("That token was rejected. Enter a valid token to continue.");
+      return;
+    }
+    if (!resp.ok) {
+      status.textContent = "Upload failed: " + (data.error || "HTTP " + resp.status);
+      return;
+    }
+    status.textContent = "Uploaded " + data.path + " (" + formatBytes(data.size) + ")";
+    input.value = "";
+    await loadWorkspace(state.browserPath);
+  }
+
+  // ---------------------------------------------------------------------
   // Forms generated from MCP inputSchema
   // ---------------------------------------------------------------------
 
@@ -278,8 +570,7 @@
       control = el("textarea", { id, name: key, rows: "3", placeholder: "One item per line", spellcheck: "false" });
     } else {
       type = "string";
-      control = el("input", { id, name: key, type: "text", spellcheck: "false", autocomplete: "off", placeholder: "relative path" });
-      control.setAttribute("placeholder", "relative path inside workspace");
+      control = el("input", { id, name: key, type: "text", spellcheck: "false", autocomplete: "off", placeholder: "relative path inside workspace" });
     }
     return { key, type, control, schema, required, node: el("div", { class: "field" }, label, control, help) };
   }
@@ -392,18 +683,22 @@
   // Boot
   // ---------------------------------------------------------------------
 
+  function applyInfo(info) {
+    state.defs = info.tools || [];
+    state.version = info.version || "";
+    state.workspace = info.workspace || "";
+    state.readOnly = !!info.read_only;
+    $("version-pill").textContent = "v" + state.version;
+    $("workspace").textContent = state.workspace;
+    $("mode-pill").textContent = state.readOnly ? "read-only" : "read + workspace writes";
+    $("mode-pill").className = "pill " + (state.readOnly ? "read" : "write");
+  }
+
   async function boot() {
     updateSignout();
     try {
       const info = await api("/api/tools");
-      state.defs = info.tools || [];
-      state.version = info.version || "";
-      state.workspace = info.workspace || "";
-      state.readOnly = !!info.read_only;
-      $("version-pill").textContent = "v" + state.version;
-      $("workspace").textContent = state.workspace;
-      $("mode-pill").textContent = state.readOnly ? "read-only" : "read + workspace writes";
-      $("mode-pill").className = "pill " + (state.readOnly ? "read" : "write");
+      applyInfo(info);
       hideAuth();
       renderActions();
       await loadStack();
@@ -431,14 +726,7 @@
       try {
         const info = await api("/api/tools");
         saveToken(token);
-        state.defs = info.tools || [];
-        state.version = info.version || "";
-        state.workspace = info.workspace || "";
-        state.readOnly = !!info.read_only;
-        $("version-pill").textContent = "v" + state.version;
-        $("workspace").textContent = state.workspace;
-        $("mode-pill").textContent = state.readOnly ? "read-only" : "read + workspace writes";
-        $("mode-pill").className = "pill " + (state.readOnly ? "read" : "write");
+        applyInfo(info);
         hideAuth();
         updateSignout();
         renderActions();
@@ -471,6 +759,35 @@
         /* clipboard needs a secure context; ignore */
       }
     });
+    $("download-output").addEventListener("click", () => {
+      if (!state.lastOutput) return;
+      downloadText(safeName(state.lastTool) + "-output.txt", state.lastOutput, "text/plain;charset=utf-8");
+    });
+    $("download-report").addEventListener("click", () => {
+      if (state.lastReport === null) return;
+      downloadText(safeName(state.lastTool) + "-report.json", JSON.stringify(state.lastReport, null, 2) + "\n", "application/json;charset=utf-8");
+    });
+    $("cancel-run").addEventListener("click", async () => {
+      if (!state.currentJobId) return;
+      const btn = $("cancel-run");
+      btn.disabled = true;
+      try {
+        await api("/api/jobs/" + encodeURIComponent(state.currentJobId), { method: "DELETE" });
+      } catch (err) {
+        if (err.unauthorized) showAuth("That token was rejected. Enter a valid token to continue.");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $("browse-toggle").addEventListener("click", toggleBrowser);
+    $("browser-refresh").addEventListener("click", () => loadWorkspace(state.browserPath));
+    $("browser-up").addEventListener("click", () => {
+      if (state.browserPath === ".") return;
+      const parts = state.browserPath.split("/");
+      parts.pop();
+      loadWorkspace(parts.length ? parts.join("/") : ".");
+    });
+    $("upload-btn").addEventListener("click", uploadFile);
   }
 
   document.addEventListener("DOMContentLoaded", () => {

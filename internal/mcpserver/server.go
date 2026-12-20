@@ -54,26 +54,40 @@ type Options struct {
 	GOOS     string
 	// Timeout bounds each tool call. Zero means two minutes.
 	Timeout time.Duration
-	// ReadOnly exposes only the seven read-only tools; agentsec_run_catalog and
-	// agentsec_run_incident are hidden and rejected.
+	// ReadOnly exposes only the ten read-only tools; the writing tools are
+	// hidden and rejected.
 	ReadOnly bool
 	// Tools optionally restricts the enabled tool names. Unknown or disabled
 	// names are rejected at startup; empty means all tools (minus write tools
 	// when ReadOnly is set).
 	Tools []string
+	// AuditLog, when non-nil, receives one JSON line per tool call (time, tool,
+	// truncated args, exit code, error flag, duration). Tokens are never logged.
+	AuditLog io.Writer
+	// RateLimit optionally caps tool calls per second (MCP HTTP and web API);
+	// zero disables rate limiting.
+	RateLimit float64
 }
 
-// Server is a stateless MCP server. One server may be shared by stdio and HTTP
-// transports; tool executions are serialized so workspace writes do not race.
+// Server is a stateless MCP server. One server may be shared by stdio, HTTP
+// and the web GUI. Read-only tools may run concurrently; the two writing tools
+// take an exclusive lock so workspace writes do not race.
 type Server struct {
 	opts    Options
 	root    string // absolute, symlink-resolved workspace directory
 	enabled map[string]bool
-	mu      sync.Mutex
+	mu      sync.RWMutex
 
-	resolveFn func(name string) (toolset.Resolved, bool)
-	execFn    func(ctx context.Context, res toolset.Resolved, args []string, dir string) (stdout, stderr string, exit int)
-	versionFn func(ctx context.Context, res toolset.Resolved) string
+	resolveFn    func(name string) (toolset.Resolved, bool)
+	execFn       func(ctx context.Context, res toolset.Resolved, args []string, dir string) (stdout, stderr string, exit int)
+	streamExecFn func(ctx context.Context, res toolset.Resolved, args []string, dir string, emit func(line string)) (stdout, stderr string, exit int)
+	versionFn    func(ctx context.Context, res toolset.Resolved) string
+
+	auditMu sync.Mutex
+
+	rateMu     sync.Mutex
+	rateTokens float64
+	rateLast   time.Time
 }
 
 // New creates a server for the given workspace.
@@ -139,8 +153,18 @@ func New(opts Options) (*Server, error) {
 	s.execFn = func(ctx context.Context, res toolset.Resolved, args []string, dir string) (string, string, int) {
 		return toolset.CaptureContext(ctx, res, args, dir)
 	}
+	s.streamExecFn = func(ctx context.Context, res toolset.Resolved, args []string, dir string, emit func(line string)) (string, string, int) {
+		return toolset.CaptureContextStream(ctx, res, args, dir, emit)
+	}
 	s.versionFn = func(ctx context.Context, res toolset.Resolved) string {
 		return toolset.VersionOutputContext(ctx, res)
+	}
+	if opts.RateLimit > 0 {
+		s.rateTokens = opts.RateLimit
+		if s.rateTokens < 1 {
+			s.rateTokens = 1
+		}
+		s.rateLast = time.Now()
 	}
 	return s, nil
 }
@@ -267,14 +291,15 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 		if !isKnownToolName(p.Name) {
 			return nil, &rpcError{Code: -32602, Message: "unknown tool: " + p.Name}
 		}
-		if !s.enabled[p.Name] {
-			return nil, &rpcError{Code: -32602, Message: "tool not enabled: " + p.Name}
-		}
 		args := bytes.TrimSpace(p.Arguments)
 		if len(args) == 0 || string(args) == "null" {
 			args = json.RawMessage("{}")
 		}
-		return s.callTool(ctx, p.Name, args), nil
+		res, err := s.CallTool(ctx, p.Name, args)
+		if err != nil {
+			return nil, &rpcError{Code: -32602, Message: err.Error()}
+		}
+		return res, nil
 	}
 	return nil, &rpcError{Code: -32601, Message: "method not found: " + method}
 }
@@ -312,6 +337,9 @@ var toolNames = []string{
 	"agentsec_preflight_detect_scan",
 	"agentsec_mcpmap_plan",
 	"agentsec_aig_analyze",
+	"agentsec_preflight_check",
+	"agentsec_catalog_list",
+	"agentsec_catalog_diff",
 	"agentsec_run_catalog",
 	"agentsec_run_incident",
 }
@@ -326,6 +354,9 @@ var readOnlyTools = map[string]bool{
 	"agentsec_preflight_detect_scan": true,
 	"agentsec_mcpmap_plan":           true,
 	"agentsec_aig_analyze":           true,
+	"agentsec_preflight_check":       true,
+	"agentsec_catalog_list":          true,
+	"agentsec_catalog_diff":          true,
 }
 
 func isKnownToolName(name string) bool {
@@ -356,6 +387,107 @@ func (s *Server) Tools() []string {
 // ReadOnly reports whether the server runs in --read-only mode.
 func (s *Server) ReadOnly() bool { return s.opts.ReadOnly }
 
+// AllowRequest implements a simple token-bucket rate limit shared by the MCP
+// HTTP and web transports. It always returns true when RateLimit is zero.
+func (s *Server) AllowRequest() bool {
+	if s.opts.RateLimit <= 0 {
+		return true
+	}
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+	now := time.Now()
+	capacity := s.opts.RateLimit
+	if capacity < 1 {
+		capacity = 1
+	}
+	elapsed := now.Sub(s.rateLast).Seconds()
+	if elapsed > 0 {
+		s.rateTokens += elapsed * s.opts.RateLimit
+		if s.rateTokens > capacity {
+			s.rateTokens = capacity
+		}
+	}
+	s.rateLast = now
+	if s.rateTokens >= 1 {
+		s.rateTokens--
+		return true
+	}
+	return false
+}
+
+type progressContextKey struct{}
+
+// WithProgress attaches a progress callback to ctx. Tool output lines and
+// recipe step lines are reported to emit as they are produced (used by web GUI
+// jobs for live streaming). Without it, execution is captured as usual.
+func WithProgress(ctx context.Context, emit func(line string)) context.Context {
+	if emit == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, progressContextKey{}, emit)
+}
+
+func progressEmitter(ctx context.Context) func(string) {
+	fn, _ := ctx.Value(progressContextKey{}).(func(string))
+	return fn
+}
+
+func emitProgress(ctx context.Context, line string) {
+	if fn := progressEmitter(ctx); fn != nil && strings.TrimSpace(line) != "" {
+		fn(line)
+	}
+}
+
+// exec runs a tool, streaming output lines to the context progress callback
+// when one is attached and falling back to the plain capture function.
+func (s *Server) exec(ctx context.Context, res toolset.Resolved, args []string, dir string) (string, string, int) {
+	if s.streamExecFn != nil {
+		if emit := progressEmitter(ctx); emit != nil {
+			return s.streamExecFn(ctx, res, args, dir, emit)
+		}
+	}
+	return s.execFn(ctx, res, args, dir)
+}
+
+// audit writes one JSON line for a completed tool call when AuditLog is set.
+func (s *Server) audit(tool string, rawArgs json.RawMessage, dur time.Duration, res CallResult) {
+	if s.opts.AuditLog == nil {
+		return
+	}
+	exitCode := 0
+	if sc, ok := res.StructuredContent.(map[string]any); ok {
+		if v, ok := sc["exit_code"].(int); ok {
+			exitCode = v
+		}
+	}
+	args := strings.TrimSpace(string(rawArgs))
+	if len(args) > 512 {
+		args = args[:512] + "?"
+	}
+	entry := struct {
+		Time       string `json:"time"`
+		Tool       string `json:"tool"`
+		Args       string `json:"args,omitempty"`
+		ExitCode   int    `json:"exit_code"`
+		IsError    bool   `json:"is_error"`
+		DurationMS int64  `json:"duration_ms"`
+	}{
+		Time:       time.Now().UTC().Format(time.RFC3339Nano),
+		Tool:       tool,
+		Args:       args,
+		ExitCode:   exitCode,
+		IsError:    res.IsError,
+		DurationMS: dur.Milliseconds(),
+	}
+	line, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	_, _ = s.opts.AuditLog.Write(append(line, '\n'))
+}
+
 // ToolDefs returns the definitions of all enabled tools in catalog order.
 func (s *Server) ToolDefs() []ToolDef { return s.toolDefs() }
 
@@ -368,9 +500,12 @@ func (s *Server) CallTool(ctx context.Context, name string, rawArgs json.RawMess
 		return CallResult{}, fmt.Errorf("unknown tool: %s", name)
 	}
 	if !s.enabled[name] {
-		return CallResult{}, fmt.Errorf("tool not enabled: %s (read-only mode or --tools filter)", name)
+		return CallResult{}, fmt.Errorf("tool not enabled: %s", name)
 	}
-	return s.callTool(ctx, name, rawArgs), nil
+	started := time.Now()
+	res := s.callTool(ctx, name, rawArgs)
+	s.audit(name, rawArgs, time.Since(started), res)
+	return res, nil
 }
 
 func objectSchema(properties map[string]any, required ...string) map[string]any {
@@ -548,6 +683,61 @@ func (s *Server) toolDefs() []ToolDef {
 			Annotations:  annotationsFor("Agent Identity Graph analyze", true),
 		},
 		{
+			Name:  "agentsec_preflight_check",
+			Title: "Preflight self-hosted stack check",
+			Description: "Read-only, offline preflight check of a self-hosted security stack configuration (Vaultwarden, Keycloak, " +
+				"Authelia, Vault/OpenBao, authentik, Dex, Zitadel, oauth2-proxy, Trivy, Falco, CrowdSec, Tetragon, Goiabada). " +
+				"Zero-execution rules look for misconfigurations; findings are returned in the report (JSON parses into " +
+				"structuredContent.report). Always runs with -fail-on none so findings exit 0; only usage/runtime failures are errors.",
+			InputSchema: objectSchema(map[string]any{
+				"path": map[string]any{
+					"type":        "string",
+					"description": "Directory holding the configuration or a config/env file, relative to the workspace (use \".\" for the workspace root).",
+				},
+				"adapter": map[string]any{
+					"type":        "string",
+					"description": "Optional adapter name or comma-separated adapters (for example keycloak or vaultwarden). Default auto-detects.",
+				},
+				"format": enumProp("Report format. Default json (parsed into structuredContent.report).", "json", "text", "markdown"),
+			}, "path"),
+			OutputSchema: outputSchema(),
+			Annotations:  annotationsFor("Preflight self-hosted stack check", true),
+		},
+		{
+			Name:  "agentsec_catalog_list",
+			Title: "Query the agent catalog",
+			Description: "Read-only query over a persistent agent-catalog JSON file inside the workspace (agents, MCP servers and " +
+				"skills merged by agentsec_run_catalog). Supports filtering by kind, free-text search, source and exposed-only, " +
+				"with an optional result limit; JSON output is returned in structuredContent.report and as the text content.",
+			InputSchema: objectSchema(map[string]any{
+				"catalog": map[string]any{
+					"type":        "string",
+					"description": "Existing catalog JSON file, relative to the workspace.",
+				},
+				"kind":    enumProp("Only return entries of this kind.", "agent", "mcp", "skill"),
+				"text":    map[string]any{"type": "string", "description": "Optional free-text query matched against names, URLs and attributes."},
+				"source":  map[string]any{"type": "string", "description": "Optional source filter (for example mcpmap, aig or agent-preflight)."},
+				"exposed": map[string]any{"type": "boolean", "description": "Only return entries flagged as internet-exposed."},
+				"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 1000, "description": "Optional maximum number of entries to return."},
+			}, "catalog"),
+			OutputSchema: outputSchema(),
+			Annotations:  annotationsFor("Query the agent catalog", true),
+		},
+		{
+			Name:  "agentsec_catalog_diff",
+			Title: "Diff two agent catalogs",
+			Description: "Read-only comparison of two agent-catalog JSON files inside the workspace. Reports added, removed and changed " +
+				"entries; exit code 2 means differences were found (a successful tool result), exit 1 is an error. JSON output is " +
+				"returned in structuredContent.report.",
+			InputSchema: objectSchema(map[string]any{
+				"old_catalog": map[string]any{"type": "string", "description": "Existing baseline catalog JSON file, relative to the workspace."},
+				"new_catalog": map[string]any{"type": "string", "description": "Updated catalog JSON file to compare against the baseline, relative to the workspace."},
+				"format":      enumProp("Report format. Default json (parsed into structuredContent.report).", "json", "text", "markdown"),
+			}, "old_catalog", "new_catalog"),
+			OutputSchema: outputSchema(),
+			Annotations:  annotationsFor("Diff two agent catalogs", true),
+		},
+		{
 			Name:  "agentsec_run_catalog",
 			Title: "Merge artifacts into catalog",
 			Description: "Run the catalog recipe: import MCPMap inventories, AIG snapshots and agent-preflight JSON reports into a " +
@@ -638,11 +828,16 @@ func decodeArgs(raw json.RawMessage, v any) error {
 func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMessage) CallResult {
 	callCtx, cancel := context.WithTimeout(ctx, s.opts.Timeout)
 	defer cancel()
-	// Serialize executions: recipes may write to the workspace and the tools
-	// are short-lived CLI processes, so concurrency buys little and racing two
-	// writers into the same catalog/case is not worth the risk.
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Read-only tools only read the workspace and may run concurrently; the two
+	// writing tools take the exclusive lock so catalog/incident writes and
+	// other calls never overlap.
+	if readOnlyTools[name] {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
 	switch name {
 	case "agentsec_tools":
 		return s.toolListTools(callCtx)
@@ -658,6 +853,12 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		return s.toolMcpmapPlan(callCtx, rawArgs)
 	case "agentsec_aig_analyze":
 		return s.toolAigAnalyze(callCtx, rawArgs)
+	case "agentsec_preflight_check":
+		return s.toolPreflightCheck(callCtx, rawArgs)
+	case "agentsec_catalog_list":
+		return s.toolCatalogList(callCtx, rawArgs)
+	case "agentsec_catalog_diff":
+		return s.toolCatalogDiff(callCtx, rawArgs)
 	case "agentsec_run_catalog":
 		return s.toolRunCatalog(callCtx, rawArgs)
 	case "agentsec_run_incident":
@@ -734,7 +935,7 @@ func (s *Server) toolDoctor(ctx context.Context, rawArgs json.RawMessage) CallRe
 			rows = append(rows, row)
 			continue
 		}
-		out, errOut, code := s.execFn(ctx, r, toolset.DoctorArgs(t, toolset.DataDir(r)), s.root)
+		out, errOut, code := s.exec(ctx, r, toolset.DoctorArgs(t, toolset.DataDir(r)), s.root)
 		row.Exit = code
 		combined := strings.TrimSpace(joinOutput(out, errOut))
 		if code == 0 {
@@ -823,7 +1024,7 @@ func (s *Server) runScanTool(ctx context.Context, mcpName, toolName string, args
 	if !ok || !res.Found {
 		return errorResult(mcpName, missingToolsMessage([]string{toolName}))
 	}
-	stdout, stderr, code := s.execFn(ctx, res, args, s.root)
+	stdout, stderr, code := s.exec(ctx, res, args, s.root)
 	combined := strings.TrimSpace(joinOutput(stdout, stderr))
 	var report any
 	if parseJSON && strings.TrimSpace(stdout) != "" {
@@ -1001,6 +1202,135 @@ func (s *Server) toolAigAnalyze(ctx context.Context, rawArgs json.RawMessage) Ca
 	return s.runScanTool(ctx, toolName, "aig", analyzeArgs, format == "json")
 }
 
+var (
+	adapterPattern = regexp.MustCompile(`^[a-z0-9_,-]{1,64}$`)
+)
+
+func (s *Server) toolPreflightCheck(ctx context.Context, rawArgs json.RawMessage) CallResult {
+	const toolName = "agentsec_preflight_check"
+	var args struct {
+		Path    string `json:"path"`
+		Adapter string `json:"adapter"`
+		Format  string `json:"format"`
+	}
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return errorResult(toolName, "invalid arguments: "+err.Error())
+	}
+	format, err := oneOf(args.Format, "json", "json", "text", "markdown")
+	if err != nil {
+		return errorResult(toolName, "format "+err.Error())
+	}
+	pathAbs, _, err := s.resolveExisting(args.Path, true)
+	if err != nil {
+		return errorResult(toolName, err.Error())
+	}
+	checkArgs := []string{"check", "-path", pathAbs, "-format", format, "-fail-on", "none"}
+	if adapter := strings.TrimSpace(args.Adapter); adapter != "" {
+		adapter = strings.ToLower(adapter)
+		if !adapterPattern.MatchString(adapter) {
+			return errorResult(toolName, "adapter must contain lowercase letters, digits, commas, underscores or hyphens")
+		}
+		checkArgs = append(checkArgs, "-adapter", adapter)
+	}
+	if res := s.requireTools(toolName, []string{"preflight"}); res != nil {
+		return *res
+	}
+	return s.runScanTool(ctx, toolName, "preflight", checkArgs, format == "json")
+}
+
+func cleanFilterValue(name, value string) (string, error) {
+	v := strings.TrimSpace(value)
+	if len(v) > 200 {
+		return "", fmt.Errorf("%s must be at most 200 characters", name)
+	}
+	if strings.ContainsAny(v, "\x00\r\n") {
+		return "", fmt.Errorf("%s contains control characters", name)
+	}
+	if strings.HasPrefix(v, "-") {
+		return "", fmt.Errorf("%s must not start with '-'", name)
+	}
+	return v, nil
+}
+
+func (s *Server) toolCatalogList(ctx context.Context, rawArgs json.RawMessage) CallResult {
+	const toolName = "agentsec_catalog_list"
+	var args struct {
+		Catalog string `json:"catalog"`
+		Kind    string `json:"kind"`
+		Text    string `json:"text"`
+		Source  string `json:"source"`
+		Exposed bool   `json:"exposed"`
+		Limit   int    `json:"limit"`
+	}
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return errorResult(toolName, "invalid arguments: "+err.Error())
+	}
+	catalogAbs, _, err := s.resolveExisting(args.Catalog, false)
+	if err != nil {
+		return errorResult(toolName, "catalog: "+err.Error())
+	}
+	listArgs := []string{"list", "--catalog", catalogAbs, "--out", "json"}
+	if strings.TrimSpace(args.Kind) != "" {
+		kind, err := oneOf(args.Kind, "", "agent", "mcp", "skill")
+		if err != nil {
+			return errorResult(toolName, "kind "+err.Error())
+		}
+		listArgs = append(listArgs, "--kind", kind)
+	}
+	if text, err := cleanFilterValue("text", args.Text); err != nil {
+		return errorResult(toolName, err.Error())
+	} else if text != "" {
+		listArgs = append(listArgs, "--text", text)
+	}
+	if source, err := cleanFilterValue("source", args.Source); err != nil {
+		return errorResult(toolName, err.Error())
+	} else if source != "" {
+		listArgs = append(listArgs, "--source", source)
+	}
+	if args.Exposed {
+		listArgs = append(listArgs, "--exposed")
+	}
+	if args.Limit != 0 {
+		if args.Limit < 1 || args.Limit > 1000 {
+			return errorResult(toolName, "limit must be between 1 and 1000")
+		}
+		listArgs = append(listArgs, "--limit", fmt.Sprintf("%d", args.Limit))
+	}
+	if res := s.requireTools(toolName, []string{"catalog"}); res != nil {
+		return *res
+	}
+	return s.runScanTool(ctx, toolName, "catalog", listArgs, true)
+}
+
+func (s *Server) toolCatalogDiff(ctx context.Context, rawArgs json.RawMessage) CallResult {
+	const toolName = "agentsec_catalog_diff"
+	var args struct {
+		OldCatalog string `json:"old_catalog"`
+		NewCatalog string `json:"new_catalog"`
+		Format     string `json:"format"`
+	}
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return errorResult(toolName, "invalid arguments: "+err.Error())
+	}
+	format, err := oneOf(args.Format, "json", "json", "text", "markdown")
+	if err != nil {
+		return errorResult(toolName, "format "+err.Error())
+	}
+	oldAbs, _, err := s.resolveExisting(args.OldCatalog, false)
+	if err != nil {
+		return errorResult(toolName, "old_catalog: "+err.Error())
+	}
+	newAbs, _, err := s.resolveExisting(args.NewCatalog, false)
+	if err != nil {
+		return errorResult(toolName, "new_catalog: "+err.Error())
+	}
+	diffArgs := []string{"diff", oldAbs, newAbs, "--out", format}
+	if res := s.requireTools(toolName, []string{"catalog"}); res != nil {
+		return *res
+	}
+	return s.runScanTool(ctx, toolName, "catalog", diffArgs, format == "json")
+}
+
 func (s *Server) toolRunCatalog(ctx context.Context, rawArgs json.RawMessage) CallResult {
 	const toolName = "agentsec_run_catalog"
 	var args struct {
@@ -1100,7 +1430,7 @@ func (s *Server) runRecipe(ctx context.Context, recipeName, mcpName string, args
 			fmt.Fprintf(&combined, "agentsec: %s is not installed\n", toolName)
 			return 1
 		}
-		out, errOut, code := s.execFn(ctx, res, stepArgs, s.root)
+		out, errOut, code := s.exec(ctx, res, stepArgs, s.root)
 		if out != "" {
 			combined.WriteString(out)
 			if !strings.HasSuffix(out, "\n") {
@@ -1115,7 +1445,9 @@ func (s *Server) runRecipe(ctx context.Context, recipeName, mcpName string, args
 		}
 		return code
 	}
-	code, err := recipes.Execute(recipe, args, outDir, resolve, run, &combined)
+	tee := &progressTee{w: &combined, emit: func(line string) { emitProgress(ctx, line) }}
+	code, err := recipes.Execute(recipe, args, outDir, resolve, run, tee)
+	tee.Flush()
 	text := strings.TrimSpace(combined.String())
 	if err != nil {
 		if text != "" {
@@ -1130,6 +1462,38 @@ func (s *Server) runRecipe(ctx context.Context, recipeName, mcpName string, args
 	}
 	text += fmt.Sprintf("[agentsec exit code: %d]", code)
 	return makeResult(mcpName, text, isErr, code, nil)
+}
+
+// progressTee forwards everything written to it both to the combined output
+// buffer and, line by line, to the live progress callback.
+type progressTee struct {
+	w    io.Writer
+	emit func(string)
+	buf  []byte
+}
+
+func (p *progressTee) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	p.buf = append(p.buf, b...)
+	for {
+		i := bytes.IndexByte(p.buf, '\n')
+		if i < 0 {
+			break
+		}
+		line := strings.TrimRight(string(p.buf[:i]), "\r")
+		p.buf = p.buf[i+1:]
+		if p.emit != nil {
+			p.emit(line)
+		}
+	}
+	return n, err
+}
+
+func (p *progressTee) Flush() {
+	if p.emit != nil && len(bytes.TrimSpace(p.buf)) > 0 {
+		p.emit(strings.TrimRight(string(p.buf), "\r\n"))
+	}
+	p.buf = nil
 }
 
 // ---------------------------------------------------------------------------

@@ -78,6 +78,37 @@ jobs:
           print('validate_preflight clean: exit 0')
           PY
 
+          # Workspace listing (read-only browser API) and SSE job streaming.
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' 'http://127.0.0.1:18080/api/workspace?path=.' > /tmp/workspace.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/workspace.json'))
+          names = [e['name'] for e in d['entries']]
+          assert 'agent-preflight' in names and 'trustgate' in names, names
+          print('workspace listing entries:', names)
+          PY
+          JOB=$(curl -fsS -H 'Authorization: Bearer ci-token-0123456789' -H 'Content-Type: application/json' \
+            -d '{"tool":"agentsec_validate_preflight","arguments":{"path":"agent-preflight/clean"}}' http://127.0.0.1:18080/api/jobs)
+          JOB_ID=$(printf '%s' "$JOB" | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
+          test -n "$JOB_ID"
+          curl -fsS -N -H 'Authorization: Bearer ci-token-0123456789' "http://127.0.0.1:18080/api/jobs/$JOB_ID/events" > /tmp/events.txt
+          grep -q '^event: result' /tmp/events.txt
+          grep -q '^event: done' /tmp/events.txt
+          grep -q 'No findings.' /tmp/events.txt
+          echo "job $JOB_ID streamed result + done events"
+
+          # Real-browser smoke: headless Chrome renders the SPA with live data.
+          CHROME=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)
+          test -n "$CHROME"
+          "$CHROME" --headless=new --no-sandbox --disable-gpu --virtual-time-budget=12000 \
+            --user-data-dir=/tmp/chrome-e2e --dump-dom "http://127.0.0.1:18080/#token=ci-token-0123456789" > /tmp/dom.html 2>/tmp/chrome.log
+          grep -q 'Stack health' /tmp/dom.html
+          grep -q '8/8 tools available' /tmp/dom.html
+          grep -q 'TrustGate CI-to-cloud scan' /tmp/dom.html
+          grep -q 'agentsec_catalog_list' /tmp/dom.html
+          grep -q 'id="auth" class="auth hidden"' /tmp/dom.html
+          echo "headless Chrome rendered the GUI: stack health 8/8, action forms and catalog actions present"
+
           docker exec agentsec-ci /app/agentsec web healthcheck --url http://127.0.0.1:8080/healthz
           docker exec agentsec-ci /app/agentsec version
           docker logs agentsec-ci 2>&1 | tail -n 5

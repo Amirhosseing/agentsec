@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"math"
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,14 +28,16 @@ Serve flags:
   --stdio            use the stdio transport (default when --http is not set)
   --http ADDR        listen for Streamable HTTP MCP requests at http://ADDR/mcp
   --workspace DIR    directory tools may access; every tool path is relative to it (default ".")
-  --read-only        expose only the seven read-only tools (hide the two writing tools)
-  --tools NAMES      comma-separated allowlist of MCP tool names to enable (default: all nine)
+  --read-only        expose only the ten read-only tools (hide the two writing tools)
+  --tools NAMES      comma-separated allowlist of MCP tool names to enable (default: all twelve)
   --token TOKEN      require "Authorization: Bearer TOKEN" on HTTP requests (or AGENTSEC_MCP_TOKEN).
                      Required when --http listens on a non-loopback address. Prefer --token-file
                      or the environment variable: --token is visible in process listings.
   --token-file FILE  read the bearer token from FILE (mutually exclusive with --token)
   --timeout DUR      per tool-call timeout as a Go duration (default 2m)
   --bin-dir DIR      directory containing the AgentSec tools (same as AGENTSEC_BIN_DIR)
+  --audit-log FILE   append one JSON line per tool call to FILE (tool, args, exit, error, duration)
+  --rate-limit N     cap HTTP POST tool calls per second (float; default 0 = unlimited)
 
 MCP tools (all return structuredContent {tool, exit_code, is_error, output, report?}):
   agentsec_tools                   list the eight tools with resolved path, source and version (read-only)
@@ -42,6 +47,9 @@ MCP tools (all return structuredContent {tool, exit_code, is_error, output, repo
   agentsec_preflight_detect_scan   offline detection scan of agent traces, AgentIR reports or OTLP JSON (read-only)
   agentsec_mcpmap_plan             offline candidate plan for an authorized scope; zero requests (read-only)
   agentsec_aig_analyze             identity path queries against an existing AIG snapshot (read-only)
+  agentsec_preflight_check         offline self-hosted stack config preflight (keycloak, ...) (read-only)
+  agentsec_catalog_list            query an existing agent-catalog JSON file in the workspace (read-only)
+  agentsec_catalog_diff            compare two agent-catalog JSON files in the workspace (read-only)
   agentsec_run_catalog             import artifacts into an agent-catalog JSON file in the workspace
   agentsec_run_incident            verify an AgentIR case and write report.json / timeline.jsonl / findings.ocsf.json
 
@@ -52,7 +60,8 @@ Safety model:
   * --read-only removes agentsec_run_catalog and agentsec_run_incident; --tools enables only the named tools.
   * HTTP defaults to loopback; non-loopback listens require a token. Browser requests with a
     non-loopback Origin header are rejected.
-  * The server exposes a fixed allowlist of nine tools; it does not forward arbitrary commands.
+  * The server exposes a fixed allowlist of twelve tools; it does not forward arbitrary commands.
+  * --audit-log FILE appends one JSON line per tool call; --rate-limit N caps HTTP tool calls per second.
 
 Examples:
   # Hermes Agent (~/.hermes/config.yaml) or OpenClaw (mcp.servers):
@@ -68,6 +77,24 @@ Examples:
   agentsec mcp serve --http 127.0.0.1:8765 --workspace /srv/workspace
   agentsec mcp serve --http 127.0.0.1:8765 --token-file /run/secrets/agentsec-token --workspace /srv/workspace
 `
+
+// parseRateLimit parses a positive requests-per-second value.
+func parseRateLimit(raw string) (float64, error) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || f <= 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("invalid rate limit %q (must be a positive number)", raw)
+	}
+	return f, nil
+}
+
+// openAuditLog opens (or creates) the audit log for append with owner-only
+// permissions.
+func openAuditLog(path string) (*os.File, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, fmt.Errorf("audit log path is empty")
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
 
 // resolveToken picks the HTTP bearer token: explicit --token, --token-file,
 // or the named environment variable. The two flags are mutually exclusive.
@@ -128,6 +155,8 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	readOnly := false
 	var allowTools []string
 	timeout := 2 * time.Minute
+	auditLogPath := ""
+	rateLimit := 0.0
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		name := a
@@ -212,6 +241,25 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			opts.BinDir = val
+		case "--audit-log":
+			val, ok := mcpFlagValue(rest, &i, "--audit-log")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --audit-log requires a file path")
+				return 1
+			}
+			auditLogPath = val
+		case "--rate-limit":
+			val, ok := mcpFlagValue(rest, &i, "--rate-limit")
+			if !ok {
+				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --rate-limit requires a positive number")
+				return 1
+			}
+			f, err := parseRateLimit(val)
+			if err != nil {
+				fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", err)
+				return 1
+			}
+			rateLimit = f
 		default:
 			fmt.Fprintf(env.stderr, "agentsec: mcp serve: unknown argument %q\n", a)
 			return 1
@@ -241,6 +289,16 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		}
 	}
 
+	var auditLog io.Writer
+	if auditLogPath != "" {
+		f, err := openAuditLog(auditLogPath)
+		if err != nil {
+			fmt.Fprintf(env.stderr, "agentsec: mcp serve: open audit log: %v\n", err)
+			return 1
+		}
+		defer f.Close()
+		auditLog = f
+	}
 	srv, err := mcpserver.New(mcpserver.Options{
 		Workspace: workspace,
 		BinDir:    opts.BinDir,
@@ -250,6 +308,8 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		Timeout:   timeout,
 		ReadOnly:  readOnly,
 		Tools:     allowTools,
+		AuditLog:  auditLog,
+		RateLimit: rateLimit,
 	})
 	if err != nil {
 		fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", err)

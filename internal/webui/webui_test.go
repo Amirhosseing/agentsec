@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -201,7 +203,7 @@ func TestAPIToolsAndCalls(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &meta); err != nil {
 		t.Fatal(err)
 	}
-	if meta.Schema != "agentsec.web.tools/v1" || meta.Version == "" || meta.Workspace != srv.Workspace() || meta.ReadOnly || len(meta.Tools) != 9 || len(meta.Enabled) != 9 {
+	if meta.Schema != "agentsec.web.tools/v1" || meta.Version == "" || meta.Workspace != srv.Workspace() || meta.ReadOnly || len(meta.Tools) != 12 || len(meta.Enabled) != 12 {
 		t.Errorf("api/tools meta = %+v", meta)
 	}
 	if meta.Tools[0].Name != "agentsec_tools" || meta.Tools[0].Annotations == nil || !meta.Tools[0].Annotations.ReadOnlyHint {
@@ -296,7 +298,7 @@ func TestReadOnlyAndToolFiltering(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &meta); err != nil {
 		t.Fatal(err)
 	}
-	if !meta.ReadOnly || len(meta.Tools) != 7 {
+	if !meta.ReadOnly || len(meta.Tools) != 10 {
 		t.Errorf("read-only meta = readOnly %v, %d tools", meta.ReadOnly, len(meta.Tools))
 	}
 	for _, tool := range meta.Tools {
@@ -321,6 +323,237 @@ func TestReadOnlyAndToolFiltering(t *testing.T) {
 	}
 	if resp, _ := do(t, client, http.MethodPost, ts2.URL+"/api/tool/agentsec_aig_analyze", `{"snapshot":"s.json"}`, "application/json", "", ""); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("disabled tool = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestWorkspaceAndUpload(t *testing.T) {
+	srv := newTestServer(t, mcpserver.Options{})
+	root := srv.Workspace()
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "a.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(Handler(srv, testToken))
+	defer ts.Close()
+	client := noProxyClient()
+
+	// Listing requires auth and stays inside the workspace.
+	if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/workspace?path=.", "", "", "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("workspace without token = %d, want 401", resp.StatusCode)
+	}
+	resp, body := do(t, client, http.MethodGet, ts.URL+"/api/workspace?path=.", "", "", testToken, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("workspace root = %d %s", resp.StatusCode, body)
+	}
+	var listing struct {
+		Path    string                     `json:"path"`
+		Entries []mcpserver.WorkspaceEntry `json:"entries"`
+	}
+	if err := json.Unmarshal([]byte(body), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if listing.Path != "." || len(listing.Entries) != 1 || listing.Entries[0].Name != "sub" || !listing.Entries[0].Dir || listing.Entries[0].Path != "sub" {
+		t.Errorf("root listing = %+v", listing)
+	}
+	resp, body = do(t, client, http.MethodGet, ts.URL+"/api/workspace?path=sub", "", "", testToken, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("workspace sub = %d %s", resp.StatusCode, body)
+	}
+	if err := json.Unmarshal([]byte(body), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if listing.Path != "sub" || len(listing.Entries) != 1 || listing.Entries[0].Name != "a.txt" || listing.Entries[0].Dir || listing.Entries[0].Size != 2 || listing.Entries[0].Path != "sub/a.txt" {
+		t.Errorf("sub listing = %+v", listing)
+	}
+	for _, q := range []string{"?path=../", "?path=sub/a.txt", "?path=missing"} {
+		if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/workspace"+q, "", "", testToken, ""); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("workspace %s = %d, want 400", q, resp.StatusCode)
+		}
+	}
+	if resp, _ := do(t, client, http.MethodPost, ts.URL+"/api/workspace", "{}", "application/json", testToken, ""); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST workspace = %d, want 405", resp.StatusCode)
+	}
+
+	// Upload: creates a file in the workspace, refuses overwrite unless asked, validates paths/type/size.
+	if resp, _ := do(t, client, http.MethodPost, ts.URL+"/api/upload?path=sub/new.txt", "hello", "application/octet-stream", "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("upload without token = %d, want 401", resp.StatusCode)
+	}
+	resp, body = do(t, client, http.MethodPost, ts.URL+"/api/upload?path=sub/new.txt", "hello world", "application/octet-stream", testToken, "")
+	if resp.StatusCode != http.StatusCreated || !strings.Contains(body, `"size":11`) || !strings.Contains(body, `"path":"sub/new.txt"`) {
+		t.Fatalf("upload = %d %s", resp.StatusCode, body)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "sub", "new.txt")); err != nil || string(data) != "hello world" {
+		t.Errorf("uploaded file = %q, %v", data, err)
+	}
+	if resp, body := do(t, client, http.MethodPost, ts.URL+"/api/upload?path=sub/new.txt", "again", "application/octet-stream", testToken, ""); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "already exists") {
+		t.Errorf("duplicate upload = %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, client, http.MethodPost, ts.URL+"/api/upload?path=sub/new.txt&overwrite=1", "v2", "application/octet-stream", testToken, ""); resp.StatusCode != http.StatusCreated {
+		t.Errorf("overwrite upload = %d, want 201", resp.StatusCode)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "sub", "new.txt")); string(data) != "v2" {
+		t.Errorf("overwritten file = %q", data)
+	}
+	for _, tc := range []struct {
+		path, body, ctype string
+		want              int
+	}{
+		{"nope/x.txt", "x", "application/octet-stream", http.StatusBadRequest},
+		{"../evil.txt", "x", "application/octet-stream", http.StatusBadRequest},
+		{"sub/a.txt", "text", "text/plain", http.StatusUnsupportedMediaType},
+		{"sub/big.bin", strings.Repeat("a", maxUploadBytes+10), "application/octet-stream", http.StatusRequestEntityTooLarge},
+		{"sub/a.txt", "x", "application/octet-stream", http.StatusBadRequest}, // target is the existing file but it is fine with overwrite=0? no: exists error 400
+	} {
+		if resp, body := do(t, client, http.MethodPost, ts.URL+"/api/upload?path="+tc.path, tc.body, tc.ctype, testToken, ""); resp.StatusCode != tc.want {
+			t.Errorf("upload %s (%s) = %d, want %d (%s)", tc.path, tc.ctype, resp.StatusCode, tc.want, body)
+		}
+	}
+	if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/upload?path=x", "", "", testToken, ""); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("GET upload = %d, want 405", resp.StatusCode)
+	}
+
+	// Read-only servers refuse uploads.
+	ro := newTestServer(t, mcpserver.Options{ReadOnly: true})
+	tsRO := httptest.NewServer(Handler(ro, ""))
+	defer tsRO.Close()
+	if resp, body := do(t, client, http.MethodPost, tsRO.URL+"/api/upload?path=x.txt", "x", "application/octet-stream", "", ""); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "read-only") {
+		t.Errorf("read-only upload = %d %s", resp.StatusCode, body)
+	}
+}
+
+func parseSSE(body string) map[string][]string {
+	events := map[string][]string{}
+	for _, frame := range strings.Split(body, "\n\n") {
+		event, data := "message", ""
+		for _, line := range strings.Split(frame, "\n") {
+			if strings.HasPrefix(line, "event:") {
+				event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+			} else if strings.HasPrefix(line, "data:") {
+				data += strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			}
+		}
+		if data != "" {
+			events[event] = append(events[event], data)
+		}
+	}
+	return events
+}
+
+func TestJobsAPI(t *testing.T) {
+	srv := newTestServer(t, mcpserver.Options{})
+	ts := httptest.NewServer(Handler(srv, testToken))
+	defer ts.Close()
+	client := noProxyClient()
+
+	if resp, _ := do(t, client, http.MethodPost, ts.URL+"/api/jobs", `{"tool":"agentsec_tools"}`, "application/json", "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("jobs without token = %d, want 401", resp.StatusCode)
+	}
+	resp, body := do(t, client, http.MethodPost, ts.URL+"/api/jobs", `{"tool":"agentsec_validate_preflight","arguments":{"path":"."}}`, "application/json", testToken, "")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("create job = %d %s", resp.StatusCode, body)
+	}
+	var created struct {
+		ID   string `json:"id"`
+		Tool string `json:"tool"`
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil || len(created.ID) != 32 || created.Tool != "agentsec_validate_preflight" {
+		t.Fatalf("created job = %s", body)
+	}
+
+	// Stream events: the async job ends with a result (isError because no binaries are installed) and done.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/jobs/"+created.ID+"/events", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	evResp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evBody, _ := io.ReadAll(evResp.Body)
+	evResp.Body.Close()
+	if evResp.StatusCode != http.StatusOK || !strings.HasPrefix(evResp.Header.Get("Content-Type"), "text/event-stream") || !strings.HasPrefix(evResp.Header.Get("Cache-Control"), "no-cache") {
+		t.Fatalf("events response = %d ct=%q cc=%q", evResp.StatusCode, evResp.Header.Get("Content-Type"), evResp.Header.Get("Cache-Control"))
+	}
+	events := parseSSE(string(evBody))
+	if len(events["result"]) != 1 || len(events["done"]) != 1 {
+		t.Fatalf("SSE events = %v\n%s", events, evBody)
+	}
+	var res struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		StructuredContent map[string]any `json:"structuredContent"`
+		IsError           bool           `json:"isError"`
+	}
+	if err := json.Unmarshal([]byte(events["result"][0]), &res); err != nil {
+		t.Fatalf("result event: %v (%s)", err, events["result"][0])
+	}
+	if !res.IsError || res.StructuredContent["tool"] != "agentsec_validate_preflight" || len(res.Content) != 1 || !strings.Contains(res.Content[0].Text, "required tool not installed: agent-preflight") {
+		t.Errorf("job result = %+v", res)
+	}
+
+	// Canceling/removing a known job is accepted; unknown jobs are 404.
+	if resp, body := do(t, client, http.MethodDelete, ts.URL+"/api/jobs/"+created.ID, "", "", testToken, ""); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"canceled":true`) {
+		t.Errorf("cancel job = %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, client, http.MethodDelete, ts.URL+"/api/jobs/deadbeef", "", "", testToken, ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("cancel unknown job = %d, want 404", resp.StatusCode)
+	}
+	if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/jobs/not-an-id/events", "", "", testToken, ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("events invalid id = %d, want 404", resp.StatusCode)
+	}
+	if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/jobs/"+created.ID+"/events", "", "", "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("events without token = %d, want 401", resp.StatusCode)
+	}
+	if resp, _ := do(t, client, http.MethodPost, ts.URL+"/api/jobs/"+created.ID+"/events", "", "", testToken, ""); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST events = %d, want 405", resp.StatusCode)
+	}
+	if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/jobs", "", "", testToken, ""); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("GET jobs = %d, want 405", resp.StatusCode)
+	}
+
+	for _, tc := range []struct {
+		body, ctype string
+		want        int
+	}{
+		{`{"tool":"nope"}`, "application/json", http.StatusNotFound},
+		{`{"arguments":{}}`, "application/json", http.StatusBadRequest},
+		{`{"tool":"agentsec_tools","arguments":[1]}`, "application/json", http.StatusBadRequest},
+		{`{"tool":"agentsec_tools","extra":1}`, "application/json", http.StatusBadRequest},
+		{`{"tool":"agentsec_tools"}`, "text/plain", http.StatusUnsupportedMediaType},
+	} {
+		if resp, body := do(t, client, http.MethodPost, ts.URL+"/api/jobs", tc.body, tc.ctype, testToken, ""); resp.StatusCode != tc.want {
+			t.Errorf("create job %q (%s) = %d, want %d (%s)", tc.body, tc.ctype, resp.StatusCode, tc.want, body)
+		}
+	}
+
+	// Read-only mode rejects writing tools before any job is created.
+	ro := newTestServer(t, mcpserver.Options{ReadOnly: true})
+	tsRO := httptest.NewServer(Handler(ro, testToken))
+	defer tsRO.Close()
+	if resp, body := do(t, client, http.MethodPost, tsRO.URL+"/api/jobs", `{"tool":"agentsec_run_catalog","arguments":{}}`, "application/json", testToken, ""); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "not enabled") {
+		t.Errorf("read-only job = %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestRateLimitAPI(t *testing.T) {
+	srv, err := mcpserver.New(mcpserver.Options{Workspace: t.TempDir(), BinDir: t.TempDir(), Timeout: 5 * time.Second, RateLimit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(Handler(srv, ""))
+	defer ts.Close()
+	client := noProxyClient()
+	resp, body := do(t, client, http.MethodPost, ts.URL+"/api/tool/agentsec_tools", "{}", "application/json", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first tool call = %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, client, http.MethodPost, ts.URL+"/api/tool/agentsec_tools", "{}", "application/json", "", ""); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "1" {
+		t.Errorf("second tool call = %d, want 429 with Retry-After", resp.StatusCode)
+	}
+	// Metadata and listing endpoints are not rate-limited.
+	if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/tools", "", "", "", ""); resp.StatusCode != http.StatusOK {
+		t.Errorf("tools listing after rate limit = %d, want 200", resp.StatusCode)
 	}
 }
 

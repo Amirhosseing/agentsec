@@ -1,6 +1,7 @@
 package toolset
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -86,6 +88,76 @@ func CaptureContext(ctx context.Context, r Resolved, args []string, dir string) 
 	}
 	errBuf.WriteString(err.Error())
 	return out.String(), errBuf.String(), 1
+}
+
+// CaptureContextStream is like CaptureContext but also reports each output
+// line from stdout and stderr to emit as it arrives (used for live progress in
+// web GUI jobs). The accumulated stdout/stderr and exit code are identical to
+// CaptureContext (each line is newline-terminated in the returned strings).
+// emit calls are serialized so callbacks never run concurrently.
+func CaptureContextStream(ctx context.Context, r Resolved, args []string, dir string, emit func(line string)) (stdout, stderr string, exit int) {
+	if emit == nil {
+		return CaptureContext(ctx, r, args, dir)
+	}
+	if !r.Found || r.Path == "" {
+		return "", r.ErrorMessage, 1
+	}
+	cmd := exec.CommandContext(ctx, r.Path, args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	outPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err.Error(), 1
+	}
+	errPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return "", err.Error(), 1
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err.Error(), 1
+	}
+	var outBuf, errBuf bytes.Buffer
+	var emitMu sync.Mutex
+	safeEmit := func(line string) {
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		emit(line)
+	}
+	var wg sync.WaitGroup
+	scan := func(pipe io.Reader, buf *bytes.Buffer) {
+		defer wg.Done()
+		sc := bufio.NewScanner(pipe)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+			safeEmit(line)
+		}
+	}
+	wg.Add(2)
+	go scan(outPipe, &outBuf)
+	go scan(errPipe, &errBuf)
+	wg.Wait()
+	err = cmd.Wait()
+	if err == nil {
+		return outBuf.String(), errBuf.String(), 0
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			errBuf.WriteString("agentsec: timed out\n")
+		} else {
+			errBuf.WriteString("agentsec: canceled\n")
+		}
+		return outBuf.String(), errBuf.String(), 124
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return outBuf.String(), errBuf.String(), ee.ExitCode()
+	}
+	errBuf.WriteString(err.Error())
+	return outBuf.String(), errBuf.String(), 1
 }
 
 // VersionOutput asks the binary for its version using common flags.
