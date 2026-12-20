@@ -55,7 +55,7 @@ jobs:
           python3 - <<'PY'
           import json
           d = json.load(open('/tmp/tools.json'))
-          assert len(d['tools']) == 9 and d['read_only'] is False and d['version'] == 'ci', d
+          assert len(d['tools']) == 12 and len(d['enabled']) == 12 and d['read_only'] is False and d['version'] == 'ci', d
           print('tools:', [t['name'] for t in d['tools']])
           PY
 
