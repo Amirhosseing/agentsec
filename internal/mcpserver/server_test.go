@@ -25,8 +25,6 @@ type execCall struct {
 	dir  string
 }
 
-type execFunc func(ctx context.Context, res toolset.Resolved, args []string, dir string) (string, string, int)
-
 func testServer(t *testing.T, workspace string, missing ...string) (*Server, *[]execCall) {
 	t.Helper()
 	s, err := New(Options{Workspace: workspace, Timeout: 10 * time.Second})
@@ -697,6 +695,329 @@ func TestServeStdioAndHTTPContext(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("ServeHTTP did not shut down")
 	}
+}
+
+func TestToolMetadataAndStructuredContent(t *testing.T) {
+	s, _ := testServer(t, t.TempDir())
+	out, _ := rpc(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	tools := out["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != len(toolNames) {
+		t.Fatalf("tools = %d, want %d", len(tools), len(toolNames))
+	}
+	for _, raw := range tools {
+		tool := raw.(map[string]any)
+		name := tool["name"].(string)
+		if tool["title"].(string) == "" {
+			t.Errorf("%s has no title", name)
+		}
+		ann := tool["annotations"].(map[string]any)
+		if ann["readOnlyHint"] != readOnlyTools[name] {
+			t.Errorf("%s readOnlyHint = %v, want %v", name, ann["readOnlyHint"], readOnlyTools[name])
+		}
+		if ann["destructiveHint"] != false || ann["openWorldHint"] != false || ann["idempotentHint"] != true {
+			t.Errorf("%s annotations = %v", name, ann)
+		}
+		if ann["title"].(string) == "" {
+			t.Errorf("%s annotation title empty", name)
+		}
+		oschema := tool["outputSchema"].(map[string]any)
+		if oschema["type"] != "object" {
+			t.Errorf("%s outputSchema = %v", name, oschema)
+		}
+		req := oschema["required"].([]any)
+		if len(req) != 4 {
+			t.Errorf("%s outputSchema required = %v", name, req)
+		}
+		props := oschema["properties"].(map[string]any)
+		for _, k := range []string{"tool", "exit_code", "is_error", "output", "report"} {
+			if _, ok := props[k]; !ok {
+				t.Errorf("%s outputSchema missing property %s", name, k)
+			}
+		}
+	}
+
+	res := callTool(t, s, "agentsec_tools", map[string]any{})
+	sc := res.StructuredContent.(map[string]any)
+	if sc["tool"] != "agentsec_tools" || sc["exit_code"].(float64) != 0 || sc["is_error"] != false {
+		t.Errorf("structuredContent = %v", sc)
+	}
+	if sc["output"].(string) != res.Content[0].Text {
+		t.Errorf("structuredContent.output does not match content text")
+	}
+	report := sc["report"].(map[string]any)
+	if report["schema"] != "agentsec.tools/v1" || report["total"].(float64) != 8 {
+		t.Errorf("report = %v", report)
+	}
+
+	// Doctor report includes report and exit code 1 on failure (without isError).
+	s.execFn = func(ctx context.Context, r toolset.Resolved, args []string, dir string) (string, string, int) {
+		if r.Tool.Name == "mcpmap" {
+			return "", "failed", 1
+		}
+		return "ok", "", 0
+	}
+	res = callTool(t, s, "agentsec_doctor", map[string]any{})
+	sc = res.StructuredContent.(map[string]any)
+	if res.IsError || sc["exit_code"].(float64) != 1 || sc["is_error"] != false || sc["report"].(map[string]any)["ok"] != false {
+		t.Errorf("doctor structuredContent = %v (isError=%v)", sc, res.IsError)
+	}
+
+	// Validation errors produce isError=true with the tool name and exit code 1.
+	res = callTool(t, s, "agentsec_validate_preflight", map[string]any{"path": "../escape"})
+	sc = res.StructuredContent.(map[string]any)
+	if !res.IsError || sc["tool"] != "agentsec_validate_preflight" || sc["exit_code"].(float64) != 1 || sc["is_error"] != true || sc["report"] != nil {
+		t.Errorf("error structuredContent = %v (isError=%v)", sc, res.IsError)
+	}
+	if !strings.HasPrefix(res.Content[0].Text, "error: ") || sc["output"].(string) != res.Content[0].Text {
+		t.Errorf("error text = %q / %q", res.Content[0].Text, sc["output"])
+	}
+}
+
+func TestToolFilters(t *testing.T) {
+	ws := t.TempDir()
+	list := func(s *Server) []string {
+		out, _ := rpc(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+		var names []string
+		for _, raw := range out["result"].(map[string]any)["tools"].([]any) {
+			names = append(names, raw.(map[string]any)["name"].(string))
+		}
+		return names
+	}
+
+	ro, err := New(Options{Workspace: ws, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := list(ro)
+	if len(names) != 7 {
+		t.Fatalf("read-only tools = %v", names)
+	}
+	for _, n := range names {
+		if n == "agentsec_run_catalog" || n == "agentsec_run_incident" {
+			t.Errorf("write tool %s exposed in read-only mode", n)
+		}
+		if !readOnlyTools[n] {
+			t.Errorf("non-read-only tool %s exposed", n)
+		}
+	}
+	out, _ := rpc(t, ro, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"agentsec_run_catalog","arguments":{"catalog":"c.json","artifacts":["a.json"]}}}`)
+	rpcErr := out["error"].(map[string]any)
+	if rpcErr["code"].(float64) != -32602 || !strings.Contains(rpcErr["message"].(string), "tool not enabled") {
+		t.Errorf("disabled tool call = %v", out)
+	}
+	out, _ = rpc(t, ro, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"agentsec_trustgate_scan","arguments":{"path":"."}}}`)
+	if _, isErr := out["error"]; isErr {
+		// It is enabled, so it may return a tool result (or not found) but not a disabled error.
+		if strings.Contains(out["error"].(map[string]any)["message"].(string), "tool not enabled") {
+			t.Errorf("read-only scan tool should be enabled: %v", out)
+		}
+	}
+
+	sub, err := New(Options{Workspace: ws, Tools: []string{"agentsec_tools", " agentsec_aig_analyze ", "agentsec_tools"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names = list(sub)
+	if len(names) != 2 || names[0] != "agentsec_tools" || names[1] != "agentsec_aig_analyze" {
+		t.Errorf("--tools subset = %v", names)
+	}
+	out, _ = rpc(t, sub, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"agentsec_doctor","arguments":{}}}`)
+	if out["error"].(map[string]any)["message"] != "tool not enabled: agentsec_doctor" {
+		t.Errorf("subset disabled call = %v", out)
+	}
+
+	both, err := New(Options{Workspace: ws, ReadOnly: true, Tools: []string{"agentsec_trustgate_scan", "agentsec_run_catalog"}})
+	if err == nil {
+		t.Errorf("expected error for write tool under --read-only, got names %v", list(both))
+	}
+	if _, err := New(Options{Workspace: ws, Tools: []string{"agentsec_nope"}}); err == nil || !strings.Contains(err.Error(), "unknown MCP tool") {
+		t.Errorf("unknown tool error = %v", err)
+	}
+	if _, err := New(Options{Workspace: ws, Tools: []string{"  "}}); err == nil {
+		t.Error("empty --tools should fail")
+	}
+}
+
+func TestNewReadOnlyScanTools(t *testing.T) {
+	ws := t.TempDir()
+	mustWrite(t, filepath.Join(ws, "context.json"), `{"schema":"trustgate.context/v1"}`)
+	mustWrite(t, filepath.Join(ws, "traces.jsonl"), `{"event":"x"}`+"\n")
+	mustWrite(t, filepath.Join(ws, "scope.yaml"), "schema: mcpmap.scope/v1\n")
+	mustWrite(t, filepath.Join(ws, "passive.json"), `{}`)
+	mustWrite(t, filepath.Join(ws, "snapshot.json"), `{"schema":"agent-identity-graph/v1"}`)
+	s, calls := testServer(t, ws)
+	root := s.Workspace()
+
+	// Point the tools at a fake bundle so share/preflight-detect/rules exists.
+	bundleDir := t.TempDir()
+	mustMkdir(t, filepath.Join(bundleDir, "share", "preflight-detect", "rules"))
+	for _, b := range []string{"trustgate", "preflight-detect", "mcpmap", "aig"} {
+		mustWrite(t, filepath.Join(bundleDir, b), "fake")
+	}
+	baseResolve := s.resolveFn
+	s.resolveFn = func(name string) (toolset.Resolved, bool) {
+		r, ok := baseResolve(name)
+		if ok && r.Found {
+			r.Path = filepath.Join(bundleDir, r.Tool.Binary)
+		}
+		return r, ok
+	}
+
+	var code int
+	var stdout, stderr string
+	s.execFn = func(ctx context.Context, r toolset.Resolved, args []string, dir string) (string, string, int) {
+		*calls = append(*calls, execCall{tool: r.Tool.Name, args: append([]string(nil), args...), dir: dir})
+		return stdout, stderr, code
+	}
+	call := func(tool string, args map[string]any) CallResult {
+		*calls = nil
+		return callTool(t, s, tool, args)
+	}
+
+	// --- trustgate ---
+	stdout, stderr, code = `{"schema":"trustgate.report/v1","findings":[{"id":"TG-003"}]}`, "", 2
+	res := call("agentsec_trustgate_scan", map[string]any{
+		"path": ".", "repo": "acme/payments", "context": "context.json", "fail_on": "critical", "format": "json",
+	})
+	if res.IsError {
+		t.Fatalf("trustgate scan error: %s", res.Content[0].Text)
+	}
+	wantArgs := []string{"scan", "--out", "json", "--fail-on", "critical", "--repo", "acme/payments", "--context", filepath.Join(root, "context.json"), root}
+	if len(*calls) != 1 || (*calls)[0].tool != "trustgate" || !equalArgs((*calls)[0].args, wantArgs) {
+		t.Errorf("trustgate args = %+v, want %v", *calls, wantArgs)
+	}
+	sc := res.StructuredContent.(map[string]any)
+	if sc["exit_code"].(float64) != 2 || sc["is_error"] != false || sc["report"].(map[string]any)["schema"] != "trustgate.report/v1" {
+		t.Errorf("trustgate structuredContent = %v", sc)
+	}
+	if strings.TrimSpace(res.Content[0].Text) != stdout {
+		t.Errorf("json content should be the parsed JSON document, got %q", res.Content[0].Text)
+	}
+	// Text format has no report and ends with the exit-code line.
+	stdout, stderr, code = "TrustGate text report\n", "", 2
+	res = call("agentsec_trustgate_scan", map[string]any{"path": "context.json", "format": "text", "fail_on": "none"})
+	sc = res.StructuredContent.(map[string]any)
+	if res.IsError || sc["report"] != nil || !strings.HasSuffix(res.Content[0].Text, "[agentsec exit code: 2]") || !strings.Contains(res.Content[0].Text, "TrustGate text report") {
+		t.Errorf("trustgate text = %v / %s", res.IsError, res.Content[0].Text)
+	}
+	if got := (*calls)[0].args; !equalArgs(got, []string{"scan", "--out", "text", "--fail-on", "none", filepath.Join(root, "context.json")}) {
+		t.Errorf("trustgate text args = %v", got)
+	}
+	// Exit 1 (runtime error) is an MCP tool error.
+	stdout, stderr, code = "", "boom", 1
+	if res = call("agentsec_trustgate_scan", map[string]any{"path": "."}); !res.IsError || res.StructuredContent.(map[string]any)["exit_code"].(float64) != 1 {
+		t.Errorf("trustgate exit 1 = isError %v %v", res.IsError, res.StructuredContent)
+	}
+	for _, bad := range []map[string]any{
+		{"path": "missing"}, {"path": "../x"},
+		{"path": ".", "repo": "not-a-repo"}, {"path": ".", "fail_on": "severe"},
+		{"path": ".", "format": "html"}, {"path": ".", "context": "../context.json"},
+		{"path": ".", "unknown": 1}, {},
+	} {
+		if r := call("agentsec_trustgate_scan", bad); !r.IsError {
+			t.Errorf("trustgate args %v should fail: %s", bad, r.Content[0].Text)
+		}
+	}
+
+	// --- preflight-detect ---
+	stdout, stderr, code = `{"schema":"preflight-detect.report/v1","findings":[{"rule_id":"PD-008"}]}`, "", 2
+	res = call("agentsec_preflight_detect_scan", map[string]any{"path": "traces.jsonl", "format": "otlp", "fail_on": "medium"})
+	if res.IsError {
+		t.Fatalf("detect scan error: %s", res.Content[0].Text)
+	}
+	wantArgs = []string{"scan", "--format", "otlp", "--fail-on", "medium", "--out", "json", "--rules", filepath.Join(bundleDir, "share", "preflight-detect", "rules"), filepath.Join(root, "traces.jsonl")}
+	if len(*calls) != 1 || (*calls)[0].tool != "preflight-detect" || !equalArgs((*calls)[0].args, wantArgs) {
+		t.Errorf("detect args = %+v, want %v", *calls, wantArgs)
+	}
+	if res.StructuredContent.(map[string]any)["report"].(map[string]any)["schema"] != "preflight-detect.report/v1" {
+		t.Errorf("detect structuredContent = %v", res.StructuredContent)
+	}
+	for _, bad := range []map[string]any{
+		{"path": "missing.jsonl"}, {"path": "traces.jsonl", "format": "syslog"},
+		{"path": "traces.jsonl", "fail_on": "severe"}, {"path": "traces.jsonl", "output_format": "html"}, {},
+	} {
+		if r := call("agentsec_preflight_detect_scan", bad); !r.IsError {
+			t.Errorf("detect args %v should fail: %s", bad, r.Content[0].Text)
+		}
+	}
+
+	// --- mcpmap plan ---
+	stdout, stderr, code = `{"schema":"mcpmap.plan/v1","requests":0,"candidates":10}`, "", 0
+	res = call("agentsec_mcpmap_plan", map[string]any{"scope": "scope.yaml", "passive_fixture": "passive.json"})
+	if res.IsError {
+		t.Fatalf("mcpmap plan error: %s", res.Content[0].Text)
+	}
+	wantArgs = []string{"plan", "--scope", filepath.Join(root, "scope.yaml"), "--out", "json", "--passive-fixture", filepath.Join(root, "passive.json")}
+	if len(*calls) != 1 || (*calls)[0].tool != "mcpmap" || !equalArgs((*calls)[0].args, wantArgs) {
+		t.Errorf("mcpmap args = %+v, want %v", *calls, wantArgs)
+	}
+	if res.StructuredContent.(map[string]any)["report"].(map[string]any)["requests"].(float64) != 0 {
+		t.Errorf("mcpmap structuredContent = %v", res.StructuredContent)
+	}
+	for _, bad := range []map[string]any{
+		{"scope": "missing.yaml"}, {"scope": "../scope.yaml"}, {"scope": "scope.yaml", "passive_fixture": "missing.json"},
+		{"scope": "scope.yaml", "format": "html"}, {"scope": "scope.yaml", "unknown": true}, {},
+	} {
+		if r := call("agentsec_mcpmap_plan", bad); !r.IsError {
+			t.Errorf("mcpmap args %v should fail: %s", bad, r.Content[0].Text)
+		}
+	}
+
+	// --- aig analyze ---
+	stdout, stderr, code = `{"schema":"agent-identity-graph.report/v1","findings":[{"id":"AIG-001"}]}`, "", 2
+	res = call("agentsec_aig_analyze", map[string]any{"snapshot": "snapshot.json", "query": "AIG-001", "fail_on": "high"})
+	if res.IsError {
+		t.Fatalf("aig analyze error: %s", res.Content[0].Text)
+	}
+	wantArgs = []string{"analyze", "--out", "json", "--fail-on", "high", "--query", "AIG-001", filepath.Join(root, "snapshot.json")}
+	if len(*calls) != 1 || (*calls)[0].tool != "aig" || !equalArgs((*calls)[0].args, wantArgs) {
+		t.Errorf("aig args = %+v, want %v", *calls, wantArgs)
+	}
+	sc = res.StructuredContent.(map[string]any)
+	if sc["exit_code"].(float64) != 2 || sc["is_error"] != false || sc["report"].(map[string]any)["schema"] != "agent-identity-graph.report/v1" {
+		t.Errorf("aig structuredContent = %v", sc)
+	}
+	for _, bad := range []map[string]any{
+		{"snapshot": "missing.json"}, {"snapshot": "../snapshot.json"},
+		{"snapshot": "snapshot.json", "query": "--fail-on"}, {"snapshot": "snapshot.json", "fail_on": "severe"},
+		{"snapshot": "snapshot.json", "format": "html"}, {"snapshot": "snapshot.json", "unknown": 1}, {},
+	} {
+		if r := call("agentsec_aig_analyze", bad); !r.IsError {
+			t.Errorf("aig args %v should fail: %s", bad, r.Content[0].Text)
+		}
+	}
+
+	// Missing tools report clearly.
+	for tool, toolName := range map[string]string{
+		"agentsec_trustgate_scan":        "trustgate",
+		"agentsec_preflight_detect_scan": "preflight-detect",
+		"agentsec_mcpmap_plan":           "mcpmap",
+		"agentsec_aig_analyze":           "aig",
+	} {
+		s2, _ := testServer(t, ws, toolName)
+		args := map[string]any{
+			"agentsec_trustgate_scan":        map[string]any{"path": "."},
+			"agentsec_preflight_detect_scan": map[string]any{"path": "traces.jsonl"},
+			"agentsec_mcpmap_plan":           map[string]any{"scope": "scope.yaml"},
+			"agentsec_aig_analyze":           map[string]any{"snapshot": "snapshot.json"},
+		}[tool]
+		r := callTool(t, s2, tool, args)
+		if !r.IsError || !strings.Contains(r.Content[0].Text, "required tool not installed: "+toolName) {
+			t.Errorf("%s missing tool = %v", tool, r.Content[0].Text)
+		}
+	}
+}
+
+func equalArgs(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func mustWrite(t *testing.T, path, content string) {

@@ -26,9 +26,14 @@ EXPECTED_TOOLS = {
     "agentsec_tools",
     "agentsec_doctor",
     "agentsec_validate_preflight",
+    "agentsec_trustgate_scan",
+    "agentsec_preflight_detect_scan",
+    "agentsec_mcpmap_plan",
+    "agentsec_aig_analyze",
     "agentsec_run_catalog",
     "agentsec_run_incident",
 }
+WRITE_TOOLS = {"agentsec_run_catalog", "agentsec_run_incident"}
 
 checks = 0
 
@@ -98,7 +103,7 @@ class StdioClient:
         self.proc.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
         self.proc.stdin.flush()
 
-    def request(self, method, params=None, timeout=240):
+    def request(self, method, params=None, timeout=240, allow_error=False):
         self._next_id += 1
         req_id = self._next_id
         payload = {"jsonrpc": "2.0", "id": req_id, "method": method}
@@ -115,6 +120,8 @@ class StdioClient:
                 fail("stdio server wrote non-JSON: %r" % msg["__invalid__"])
             if msg.get("id") == req_id:
                 if "error" in msg:
+                    if allow_error:
+                        return msg
                     fail("JSON-RPC error for %s: %s" % (method, msg["error"]))
                 return msg.get("result")
         fail("timed out waiting for stdio response to %s; stderr=%s" % (method, self.stderr_lines[-10:]))
@@ -148,7 +155,23 @@ def check_common_result(result):
         fail("unexpected agentsec_tools report: " + json.dumps(report))
     if not all(t.get("found") for t in report["tools"]):
         fail("not all tools were found: " + json.dumps(report["tools"]))
+    sc = result.get("structuredContent") or {}
+    if sc.get("tool") != "agentsec_tools" or sc.get("exit_code") != 0 or sc.get("is_error") is not False or not isinstance(sc.get("report"), dict):
+        fail("unexpected structuredContent: " + json.dumps(sc))
+    if sc.get("output") != result["content"][0]["text"]:
+        fail("structuredContent.output does not match content text")
     return report
+
+
+def check_structured(result, exit_code, require_report=True):
+    sc = result.get("structuredContent") or {}
+    if sc.get("exit_code") != exit_code or sc.get("is_error") is not False:
+        fail("unexpected structuredContent (want exit %s, not error): %s" % (exit_code, json.dumps(sc)[:600]))
+    if require_report and not isinstance(sc.get("report"), dict):
+        fail("structuredContent.report missing: " + json.dumps(sc)[:600])
+    if sc.get("output") != result["content"][0]["text"]:
+        fail("structuredContent.output does not match content text")
+    return sc
 
 
 def test_stdio(as_binary, work):
@@ -167,17 +190,31 @@ def test_stdio(as_binary, work):
     client.notify("notifications/initialized")
 
     listed = client.request("tools/list")
-    names = {t["name"] for t in listed.get("tools", [])}
+    tools = {t["name"]: t for t in listed.get("tools", [])}
+    names = set(tools)
     if names != EXPECTED_TOOLS:
         fail("tools/list = %s, want %s" % (sorted(names), sorted(EXPECTED_TOOLS)))
     ok("stdio tools/list: %d tools" % len(names))
 
+    for name, tool in tools.items():
+        ann = tool.get("annotations") or {}
+        want_readonly = name not in WRITE_TOOLS
+        if ann.get("readOnlyHint") is not want_readonly:
+            fail("%s readOnlyHint = %r, want %r" % (name, ann.get("readOnlyHint"), want_readonly))
+        if ann.get("destructiveHint") is not False or ann.get("openWorldHint") is not False or ann.get("idempotentHint") is not True:
+            fail("%s annotations = %s" % (name, ann))
+        if not tool.get("title") or (tool.get("outputSchema") or {}).get("type") != "object":
+            fail("%s missing title or outputSchema" % name)
+    ok("tool annotations: 7 read-only + 2 writing, none destructive/open-world; outputSchema on all")
+
     report = check_common_result(client.call("agentsec_tools"))
     ok("agentsec_tools: %d/%d found (all bundled)" % (report["found"], report["total"]))
 
-    doctor = json.loads(parse_tool_json(client.call("agentsec_doctor", {"require_all": True})))
+    doctor_result = client.call("agentsec_doctor", {"require_all": True})
+    doctor = json.loads(parse_tool_json(doctor_result))
     if doctor.get("schema") != "agentsec.doctor/v1" or doctor.get("ok") is not True or doctor.get("passed") != 8 or doctor.get("failed") != 0 or doctor.get("missing") != 0:
         fail("unexpected doctor report: " + json.dumps(doctor))
+    check_structured(doctor_result, 0)
     ok("agentsec_doctor: passed=%d failed=%d missing=%d ok=%s" % (doctor["passed"], doctor["failed"], doctor["missing"], doctor["ok"]))
 
     text = parse_tool_json(client.call("agentsec_validate_preflight", {"path": "agent-preflight/clean"}))
@@ -191,9 +228,36 @@ def test_stdio(as_binary, work):
     ok("agentsec_validate_preflight (risky config): mcp/plaintext-secret found, exit 1 reported as findings")
 
     escape = client.call("agentsec_validate_preflight", {"path": "../outside"})
-    if not escape.get("isError"):
+    if not escape.get("isError") or escape.get("structuredContent", {}).get("is_error") is not True or escape.get("structuredContent", {}).get("exit_code") != 1:
         fail("workspace escape was not rejected: " + json.dumps(escape))
-    ok("workspace escape rejected: " + escape["content"][0]["text"][:90])
+    ok("workspace escape rejected (isError=true, structuredContent.exit_code=1): " + escape["content"][0]["text"][:70])
+
+    # --- new read-only tools against real bundle tools and synthetic fixtures ---
+    tr = client.call("agentsec_trustgate_scan", {"path": "trustgate", "repo": "acme/payments", "context": "trustgate/context.json", "fail_on": "high"})
+    check_structured(tr, 2)
+    if tr.get("isError") or "TG-003" not in tr["content"][0]["text"] or "TG-010" not in tr["content"][0]["text"]:
+        fail("trustgate scan result: " + json.dumps(tr)[:700])
+    ok("agentsec_trustgate_scan: 2 critical findings (TG-003, TG-010), exit_code=2, isError=false, report parsed")
+
+    aig = client.call("agentsec_aig_analyze", {"snapshot": "demo-snapshot.json", "fail_on": "none"})
+    check_structured(aig, 0)
+    if aig.get("isError") or "AIG-001" not in aig["content"][0]["text"]:
+        fail("aig analyze result: " + json.dumps(aig)[:500])
+    ok("agentsec_aig_analyze: demo snapshot analysed, exit_code=0, report parsed")
+
+    pd = client.call("agentsec_preflight_detect_scan", {"path": "attack.jsonl", "fail_on": "high"})
+    pd_sc = check_structured(pd, 2)
+    if pd.get("isError") or "PD-008" not in pd["content"][0]["text"]:
+        fail("preflight-detect attack scan: " + json.dumps(pd)[:700])
+    pd_ok = client.call("agentsec_preflight_detect_scan", {"path": "benign.jsonl", "fail_on": "high"})
+    check_structured(pd_ok, 0)
+    ok("agentsec_preflight_detect_scan: attack trace 4 findings exit 2 (PD-008), benign trace exit 0")
+
+    mp = client.call("agentsec_mcpmap_plan", {"scope": "mcpmap/scope.yaml", "passive_fixture": "mcpmap/passive-fixture.json"})
+    mp_sc = check_structured(mp, 0)
+    if mp.get("isError") or not mp_sc["report"]:
+        fail("mcpmap plan result: " + json.dumps(mp)[:600])
+    ok("agentsec_mcpmap_plan: offline plan JSON parsed, exit_code=0, no requests possible (plan mode)")
 
     text = parse_tool_json(client.call("agentsec_run_catalog", {"catalog": "catalog.json", "artifacts": ["demo-snapshot.json"]}))
     if "Sources: 1" not in text or "Catalog: " not in text or "[agentsec exit code: 0]" not in text:
@@ -215,6 +279,21 @@ def test_stdio(as_binary, work):
     if code != 0:
         fail("stdio server exited with %s; stderr=%s" % (code, client.stderr_lines[-10:]))
     ok("stdio server exited cleanly when stdin closed")
+
+    # Read-only mode exposes 7 tools and rejects the two writing tools with JSON-RPC -32602.
+    ro = StdioClient([as_binary, "mcp", "serve", "--read-only", "--workspace", work], cwd=work)
+    ro.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "agentsec-mcp-smoke", "version": "1.0"}})
+    ro.notify("notifications/initialized")
+    ro_tools = {t["name"] for t in ro.request("tools/list").get("tools", [])}
+    if ro_tools != EXPECTED_TOOLS - WRITE_TOOLS:
+        fail("read-only tools/list = %s" % sorted(ro_tools))
+    denied = ro.request("tools/call", {"name": "agentsec_run_catalog", "arguments": {"catalog": "c2.json", "artifacts": ["demo-snapshot.json"]}}, allow_error=True)
+    err = denied.get("error") or {}
+    if err.get("code") != -32602 or "tool not enabled" not in err.get("message", ""):
+        fail("read-only write call was not rejected: " + json.dumps(denied))
+    if ro.close() != 0:
+        fail("read-only stdio server did not exit cleanly")
+    ok("--read-only: 7 tools listed; agentsec_run_catalog rejected with -32602 'tool not enabled'")
 
 
 def http_post(url, payload, token=None, origin=None, content_type="application/json"):
@@ -254,9 +333,12 @@ def free_port():
 def test_http(as_binary, work):
     print("\n== Streamable HTTP transport")
     token = "agentsec-smoke-token-0123456789"
+    token_file = os.path.join(work, "http-token.txt")
+    with open(token_file, "w", encoding="utf-8") as fh:
+        fh.write(token + "\n")
     port = free_port()
     proc = subprocess.Popen(
-        [as_binary, "mcp", "serve", "--http", "127.0.0.1:%d" % port, "--workspace", work, "--token", token],
+        [as_binary, "mcp", "serve", "--http", "127.0.0.1:%d" % port, "--workspace", work, "--token-file", token_file],
         cwd=work,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -302,7 +384,7 @@ def test_http(as_binary, work):
         init = json.loads(body)
         if init.get("result", {}).get("serverInfo", {}).get("name") != "agentsec":
             fail("bad HTTP initialize: " + body)
-        ok("HTTP initialize (Streamable HTTP, bearer token): serverInfo=agentsec")
+        ok("HTTP initialize (Streamable HTTP, token from --token-file): serverInfo=agentsec")
 
         status, body, _ = http_post(url, {"jsonrpc": "2.0", "method": "notifications/initialized"}, token=token)
         if status != 202 or body.strip():
@@ -370,6 +452,14 @@ def main():
         shutil.copyfile(
             os.path.join(share, "aig", "examples", "demo", "snapshot.json"),
             os.path.join(work, "demo-snapshot.json"),
+        )
+        shutil.copyfile(
+            os.path.join(share, "preflight-detect", "fixtures", "attacks", "claude-credential-exfil.jsonl"),
+            os.path.join(work, "attack.jsonl"),
+        )
+        shutil.copyfile(
+            os.path.join(share, "preflight-detect", "fixtures", "benign", "claude-dev-workflow.jsonl"),
+            os.path.join(work, "benign.jsonl"),
         )
         # Build a real AgentIR case from the bundled synthetic demo home.
         collect = subprocess.run(

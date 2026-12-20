@@ -136,13 +136,6 @@ func cmdVersion(env cliEnv, args []string) int {
 	return 0
 }
 
-func envBinDir(explicit string) string {
-	if explicit != "" {
-		return explicit
-	}
-	return os.Getenv("AGENTSEC_BIN_DIR")
-}
-
 func cmdTools(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	asJSON := false
 	for i := 0; i < len(args); i++ {

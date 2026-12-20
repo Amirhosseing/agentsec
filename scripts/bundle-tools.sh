@@ -6,6 +6,7 @@ ARCH=""
 BUNDLE_DIR=""
 AGENTSEC_BIN=""
 LOCK_FILE="$(cd "$(dirname "$0")/.." && pwd)/tools.lock"
+SHA_FILE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -14,8 +15,9 @@ while [ $# -gt 0 ]; do
     --bundle-dir) BUNDLE_DIR="$2"; shift 2 ;;
     --agentsec) AGENTSEC_BIN="$2"; shift 2 ;;
     --lock) LOCK_FILE="$2"; shift 2 ;;
+    --sha256) SHA_FILE="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: bundle-tools.sh --os linux|darwin|windows --arch amd64|arm64 --bundle-dir DIR [--agentsec BIN]"
+      echo "Usage: bundle-tools.sh --os linux|darwin|windows --arch amd64|arm64 --bundle-dir DIR [--agentsec BIN] [--lock FILE] [--sha256 FILE]"
       exit 0
       ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -29,9 +31,42 @@ fi
 case "$OS" in linux|darwin|windows) ;; *) echo "unsupported os: $OS" >&2; exit 2 ;; esac
 case "$ARCH" in amd64|arm64) ;; *) echo "unsupported arch: $ARCH" >&2; exit 2 ;; esac
 [ -f "$LOCK_FILE" ] || { echo "missing tools.lock: $LOCK_FILE" >&2; exit 2; }
+if [ -z "$SHA_FILE" ]; then
+  SHA_FILE="$(cd "$(dirname "$LOCK_FILE")" && pwd)/tools.sha256"
+fi
+[ -f "$SHA_FILE" ] || { echo "missing pinned digests: $SHA_FILE (set --sha256 FILE)" >&2; exit 2; }
 
 # shellcheck disable=SC1090
 . "$LOCK_FILE"
+
+PYTHON="$(command -v python3 || command -v python || true)"
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo "neither sha256sum nor shasum is available to verify downloads" >&2
+    exit 1
+  fi
+}
+
+# verify_sha256 FILE ASSET_NAME fails closed unless the SHA-256 of FILE matches
+# the digest pinned for ASSET_NAME in tools.sha256.
+verify_sha256() {
+  local file="$1" name="$2" want got
+  want="$(awk -v n="$name" '$2 == n { print $1; exit }' "$SHA_FILE")"
+  if [ -z "$want" ]; then
+    echo "missing pinned SHA-256 for ${name} in ${SHA_FILE}" >&2
+    exit 1
+  fi
+  got="$(sha256_of "$file")"
+  if [ "$got" != "$want" ]; then
+    echo "SHA-256 mismatch for ${name}: got ${got}, want ${want}" >&2
+    exit 1
+  fi
+}
 
 mkdir -p "$BUNDLE_DIR"
 TMP="$(mktemp -d)"
@@ -52,7 +87,12 @@ fetch_archive() {
   if [ "$OS" = "windows" ]; then
     local asset="${folder}.zip"
     curl -fsSL "$base/$asset" -o "$TMP/$asset"
-    python3 - "$TMP/$asset" "$TMP/x" <<'PY'
+    verify_sha256 "$TMP/$asset" "$asset"
+    if [ -z "$PYTHON" ]; then
+      echo "python3 or python is required to extract Windows zip assets" >&2
+      exit 1
+    fi
+    "$PYTHON" - "$TMP/$asset" "$TMP/x" <<'PY'
 import sys, zipfile
 zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])
 PY
@@ -62,6 +102,7 @@ PY
   else
     local asset="${folder}.tar.gz"
     curl -fsSL "$base/$asset" -o "$TMP/$asset"
+    verify_sha256 "$TMP/$asset" "$asset"
     tar -xzf "$TMP/$asset" -C "$TMP/x"
     local src="$TMP/x/$folder/${binary}"
     [ -f "$src" ] || { echo "missing ${binary} in $asset" >&2; exit 1; }
@@ -75,7 +116,9 @@ fetch_raw() {
   local binary="$1" repo="$2" version="$3"
   local base="https://github.com/Amirhosseing/${repo}/releases/download/v${version}"
   local asset="${binary}_${version}_${OS}_${ARCH}${EXT}"
-  curl -fsSL "$base/$asset" -o "$BUNDLE_DIR/${binary}${EXT}"
+  curl -fsSL "$base/$asset" -o "$TMP/$asset"
+  verify_sha256 "$TMP/$asset" "$asset"
+  cp "$TMP/$asset" "$BUNDLE_DIR/${binary}${EXT}"
   chmod +x "$BUNDLE_DIR/${binary}${EXT}" 2>/dev/null || true
   echo "  bundled ${binary} ${version}"
 }
@@ -96,7 +139,9 @@ fetch_raw preflight preflight "${PREFLIGHT_VERSION:-0.5.1}"
 # from any working directory.
 fetch_source_tarball() {
   local repo="$1" version="$2" dest="$3"
+  local archive="${repo}-${version}.tar.gz"
   curl -fsSL "https://github.com/Amirhosseing/${repo}/archive/refs/tags/v${version}.tar.gz" -o "$dest"
+  verify_sha256 "$dest" "$archive"
 }
 fetch_share() {
   local tool="$1" repo="$2" version="$3" folder="$4"; shift 4

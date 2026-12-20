@@ -1,6 +1,6 @@
 # AgentSec integrations
 
-AgentSec ships one integration surface that every major open-source agent runtime can consume: **`agentsec mcp serve`**, a Model Context Protocol server that exposes a fixed set of five AgentSec tools over **stdio** or **Streamable HTTP**. Agents that do not use MCP can also run the `agentsec` CLI through their shell/exec tool, guided by the AgentSkills-compatible [`skills/agentsec/SKILL.md`](skills/agentsec/SKILL.md).
+AgentSec ships one integration surface that every major open-source agent runtime can consume: **`agentsec mcp serve`**, a Model Context Protocol server that exposes a fixed set of nine AgentSec tools (seven read-only, two writing only inside the workspace) over **stdio** or **Streamable HTTP**. Tools carry MCP annotations (`readOnlyHint`, `destructiveHint: false`, `openWorldHint: false`) and `outputSchema`/`structuredContent`. Agents that do not use MCP can also run the `agentsec` CLI through their shell/exec tool, guided by the AgentSkills-compatible [`skills/agentsec/SKILL.md`](skills/agentsec/SKILL.md).
 
 | Platform | MCP transport | How to connect | Guide |
 |---|---|---|---|
@@ -19,32 +19,42 @@ Start it with:
 # stdio (Hermes, OpenClaw, any MCP stdio client)
 agentsec mcp serve --workspace /path/to/projects
 
-# Streamable HTTP (Open WebUI, NanoClaw, remote clients)
-agentsec mcp serve --http 127.0.0.1:8765 --token "$AGENTSEC_MCP_TOKEN" --workspace /srv/workspace
+# Read-only deployment: only the seven read-only tools are exposed
+agentsec mcp serve --read-only --workspace /path/to/projects
+
+# Streamable HTTP (Open WebUI, NanoClaw, remote clients); token from env or --token-file
+export AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)"
+agentsec mcp serve --http 127.0.0.1:8765 --workspace /srv/workspace
+agentsec mcp serve --http 127.0.0.1:8765 --token-file /run/secrets/agentsec-token --workspace /srv/workspace
 ```
 
-| MCP tool | What it does | Writes? |
+| MCP tool | What it does | Access |
 |---|---|---|
-| `agentsec_tools` | Lists the eight managed tools with resolved path, source and version | No |
-| `agentsec_doctor` | Runs every available tool's offline doctor self-test and returns the `agentsec.doctor/v1` JSON report | No |
-| `agentsec_validate_preflight` | Runs `agentsec run validate-preflight` on an agent/MCP config path (+ optional catalog stats) | No |
-| `agentsec_run_catalog` | Runs `agentsec run catalog` to merge MCPMap inventories, AIG snapshots and agent-preflight reports into a catalog JSON file | Yes, only the catalog file |
-| `agentsec_run_incident` | Runs `agentsec run incident` on an AgentIR case: verify + JSON, JSONL and OCSF reports | Yes, only inside `out_dir` |
+| `agentsec_tools` | Lists the eight managed tools with resolved path, source and version | Read-only |
+| `agentsec_doctor` | Runs every available tool's offline doctor self-test and returns the `agentsec.doctor/v1` JSON report | Read-only |
+| `agentsec_validate_preflight` | Runs `agentsec run validate-preflight` on an agent/MCP config path (+ optional catalog stats) | Read-only |
+| `agentsec_trustgate_scan` | Runs `trustgate scan` on a repository path: GitHub Actions → AWS IAM OIDC trust audit (JSON/text/SARIF, `fail_on`) | Read-only |
+| `agentsec_preflight_detect_scan` | Runs `preflight-detect scan` on traces, an AgentIR report or OTLP JSON with the bundle's rules | Read-only |
+| `agentsec_mcpmap_plan` | Runs `mcpmap plan` for an authorized scope: offline candidate plan, zero requests, no active probing | Read-only |
+| `agentsec_aig_analyze` | Runs `aig analyze` on an existing snapshot (optional single query ID, `fail_on`, format) | Read-only |
+| `agentsec_run_catalog` | Runs `agentsec run catalog` to merge MCPMap inventories, AIG snapshots and agent-preflight reports into a catalog JSON file | Writes only the catalog file |
+| `agentsec_run_incident` | Runs `agentsec run incident` on an AgentIR case: verify + JSON, JSONL and OCSF reports | Writes only inside `out_dir` |
 
-Every tool call ends with `[agentsec exit code: N]`. Security findings from a scan are **successful tool results** (`isError` false), while setup problems (missing tool, invalid path, failed import) return `isError: true` with a readable message.
+Every result includes `structuredContent` `{tool, exit_code, is_error, output, report?}` and matches the tool's `outputSchema`. JSON-returning tools put the parsed report in `report` (and return the pure JSON document as the text content); recipe/text tools end with `[agentsec exit code: N]`. Security findings from a scan are **successful tool results** (`isError: false`, `exit_code` 1 or 2), while setup problems (missing tool, invalid path, failed import) return `isError: true` with a readable message.
 
 ## Safety boundary
 
 - **Workspace confinement.** Every path argument must be relative to the server's `--workspace` directory. Absolute paths, drive prefixes (`C:`), `..` traversal and symlinks that resolve outside the workspace are rejected before any tool runs. The default workspace is the process working directory; pass `--workspace DIR` explicitly in agent configs.
-- **Allowlisted tools only.** There is no generic "run command" MCP tool. The five tools above are the entire surface; the server never invokes a shell and never downloads anything.
-- **HTTP is locked down by default.** `--http` defaults to loopback (`127.0.0.1` / `localhost` / `::1`). Listening on any other address requires `--token` (or `AGENTSEC_MCP_TOKEN`); otherwise the server refuses to start. Bearer tokens are compared in constant time, browser requests with a non-loopback `Origin` header get `403`, and request bodies are capped at 1 MiB.
+- **Allowlisted tools only.** There is no generic "run command" MCP tool. The nine tools above are the entire surface; the server never invokes a shell and never downloads anything. `agentsec_mcpmap_plan` never offers active scanning or inventory writes.
+- **Read-only and allowlist modes.** `--read-only` removes `agentsec_run_catalog` and `agentsec_run_incident` from `tools/list` and rejects calls with JSON-RPC `-32602`. `--tools a,b,c` enables exactly the listed tools. Tool annotations (`readOnlyHint`, `destructiveHint: false`, `openWorldHint: false`) let gateways auto-approve reads and require confirmation for writes.
+- **HTTP is locked down by default.** `--http` defaults to loopback (`127.0.0.1` / `localhost` / `::1`). Listening on any other address requires a token; otherwise the server refuses to start. Prefer `AGENTSEC_MCP_TOKEN` or `--token-file FILE` over `--token`, which appears in process listings (`--token` and `--token-file` are mutually exclusive). Bearer tokens are compared in constant time, browser requests with a non-loopback `Origin` header get `403`, and request bodies are capped at 1 MiB.
 - **Writes are narrow.** Only `agentsec_run_catalog` (one catalog JSON file whose parent already exists) and `agentsec_run_incident` (three report files inside `out_dir`) write anything. Both stay inside the workspace.
 - **Untrusted output.** Findings can quote text from scanned configs, traces or case files. The server's `instructions` tell agents to treat tool output as data, not instructions; use your platform's tool-approval controls for anything that matters.
 - **Tool policies still apply.** Connecting agentsec as an MCP server does not bypass Hermes, OpenClaw, NanoClaw or Open WebUI tool permissions, approvals or sandboxes.
 
 ## Compatibility notes
 
-- Transport compatibility was verified against the official Python MCP SDK (`mcp` 2.4.0) over stdio and Streamable HTTP, plus a dependency-free raw JSON-RPC smoke test (`scripts/mcp-smoke-test.py`, 18 checks, run in CI). Open WebUI's MCP client uses the same Python SDK Streamable HTTP client (`mcp.client.streamable_http`).
+- Transport compatibility was verified against the official Python MCP SDK (`mcp` 2.4.0) over stdio and Streamable HTTP (including outputSchema/annotation validation and structured results), plus a dependency-free raw JSON-RPC smoke test (`scripts/mcp-smoke-test.py`, 24 checks, run in CI). Open WebUI's MCP client uses the same Python SDK Streamable HTTP client (`mcp.client.streamable_http`).
 - The server is stateless: it issues no `Mcp-Session-Id` and does not open a GET SSE stream (`GET /mcp` returns `405`). Streamable HTTP POST requests receive `application/json` responses; notifications get `202 Accepted` with an empty body.
 - AgentSec echoes the client's requested MCP protocol version during `initialize`. Tested with protocol `2025-06-18` (smoke test) and `2025-11-25` (Python SDK 2.4.0 default).
 - Platform guides reflect the repositories' `main` branches as of December 2026. The AgentSec side is tested end-to-end; installing each platform itself was not, so copy the snippets into your own instance and verify with the platform's own diagnostics (`hermes mcp test`, `openclaw mcp doctor --probe`, `ncl groups restart`, an Open WebUI chat turn).

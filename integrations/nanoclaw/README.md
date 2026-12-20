@@ -11,8 +11,10 @@ Run AgentSec on the Docker host and register the bridge URL for the group. NanoC
 #    Non-loopback listens require a token; keep the port firewalled from everything
 #    except the Docker bridge / host.
 export AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)"
+# The token is read from AGENTSEC_MCP_TOKEN (or --token-file FILE), never from argv.
+# Add --read-only to expose only the seven read-only tools to the container.
 /opt/agentsec/agentsec mcp serve --http 0.0.0.0:8765 \
-  --token "$AGENTSEC_MCP_TOKEN" --workspace /home/me/nanoclaw/groups/<group-folder>
+  --workspace /home/me/nanoclaw/groups/<group-folder>
 
 # 2. Register the server for one agent group, then restart that group.
 ncl groups config add-mcp-server --id <group-id> --name agentsec \

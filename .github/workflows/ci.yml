@@ -17,8 +17,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27.5"
           cache: true
@@ -26,50 +26,98 @@ jobs:
         run: go vet ./...
       - name: Unit and CLI tests (fake helper binaries only; no network)
         run: go test ./...
+      - name: Race detector
+        if: runner.os == 'Linux'
+        run: go test -race ./...
 
-  bundle-demo:
-    name: bundle all eight pinned tools and run the unified doctor
+  lint:
+    name: lint (staticcheck + govulncheck)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27.5"
           cache: true
-      - name: Build agentsec and download pinned tool release binaries
+      - name: Install pinned analyzers
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      - name: staticcheck
+        run: '"$(go env GOPATH)/bin/staticcheck" ./...'
+      - name: govulncheck
+        run: '"$(go env GOPATH)/bin/govulncheck" ./...'
+
+  bundle-demo:
+    name: bundle demo (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Build agentsec, verify pinned downloads and assemble the bundle for the host target
         run: |
           set -euo pipefail
+          OS="$(go env GOOS)"
+          ARCH="$(go env GOARCH)"
+          export OS ARCH
+          export VERSION="0.3.0" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
           bash scripts/build-release.sh
-          bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir dist/bundle
-          test -x dist/bundle/agentsec
+          bash scripts/bundle-tools.sh --os "$OS" --arch "$ARCH" --bundle-dir dist/bundle
+          EXT=""
+          if [ "$OS" = "windows" ]; then EXT=".exe"; fi
+          test -x "dist/bundle/agentsec${EXT}"
+          python scripts/make-sbom.py --bundle dist/bundle --version "$VERSION" --platform "$OS/$ARCH" \
+            --timestamp "2026-01-01T00:00:00Z" --output dist/bundle/sbom.cdx.json
       - name: Unified tool discovery
         run: |
           set -euo pipefail
-          ./dist/bundle/agentsec tools | tee tools.txt
+          AS=dist/bundle/agentsec
+          if [ -x "${AS}.exe" ]; then AS="${AS}.exe"; fi
+          "$AS" tools | tee tools.txt
           grep -q "8/8 tools available" tools.txt
           if grep -q "MISSING" tools.txt; then exit 1; fi
       - name: Aggregated doctor across all eight tools
         run: |
           set -euo pipefail
-          ./dist/bundle/agentsec doctor --require-all | tee doctor.txt
+          AS=dist/bundle/agentsec
+          if [ -x "${AS}.exe" ]; then AS="${AS}.exe"; fi
+          "$AS" doctor --require-all | tee doctor.txt
           grep -q "passed=8 failed=0 missing=0 total=8" doctor.txt
           grep -q "status: OK" doctor.txt
       - name: Offline end-to-end smoke test (8 tools, 3 recipes, synthetic fixtures)
         run: bash scripts/smoke-test.sh dist/bundle
-      - name: MCP server smoke test (stdio + Streamable HTTP, 18 checks)
-        run: python3 scripts/mcp-smoke-test.py dist/bundle
-      - name: Quickstart from the assembled bundle (as shipped in the archive)
+      - name: MCP server smoke test (stdio + Streamable HTTP, 24 checks)
+        run: python scripts/mcp-smoke-test.py dist/bundle
+      - name: Quickstart from the assembled bundle + SBOM sanity check
         run: |
           set -euo pipefail
           bash dist/bundle/examples/quickstart.sh dist/bundle > quickstart.out
           grep -q "quickstart: done" quickstart.out
           test -s dist/bundle/docs/agentsec-architecture.svg
+          test -s dist/bundle/integrations/README.md
+          test -s dist/bundle/sbom.cdx.json
+          python -c "import json; d=json.load(open('dist/bundle/sbom.cdx.json', encoding='utf-8')); assert d['bomFormat']=='CycloneDX' and len(d['components'])==8, d.keys()"
       - name: Upload bundle
-        uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agentsec-bundle-linux-amd64
           path: |
             dist/bundle/agentsec
+            dist/bundle/sbom.cdx.json
             doctor.txt
             tools.txt
             quickstart.out

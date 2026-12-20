@@ -25,25 +25,34 @@ Serve flags:
   --stdio            use the stdio transport (default when --http is not set)
   --http ADDR        listen for Streamable HTTP MCP requests at http://ADDR/mcp
   --workspace DIR    directory tools may access; every tool path is relative to it (default ".")
+  --read-only        expose only the seven read-only tools (hide the two writing tools)
+  --tools NAMES      comma-separated allowlist of MCP tool names to enable (default: all nine)
   --token TOKEN      require "Authorization: Bearer TOKEN" on HTTP requests (or AGENTSEC_MCP_TOKEN).
-                     Required when --http listens on a non-loopback address.
+                     Required when --http listens on a non-loopback address. Prefer --token-file
+                     or the environment variable: --token is visible in process listings.
+  --token-file FILE  read the bearer token from FILE (mutually exclusive with --token)
   --timeout DUR      per tool-call timeout as a Go duration (default 2m)
   --bin-dir DIR      directory containing the AgentSec tools (same as AGENTSEC_BIN_DIR)
 
-MCP tools:
-  agentsec_tools               list the eight tools with resolved path, source and version (read-only)
-  agentsec_doctor              run each tool's offline doctor self-test (read-only)
-  agentsec_validate_preflight  agent-preflight check on a workspace path (+ optional catalog stats)
-  agentsec_run_catalog         import artifacts into an agent-catalog JSON file in the workspace
-  agentsec_run_incident        verify an AgentIR case and write report.json / timeline.jsonl / findings.ocsf.json
+MCP tools (all return structuredContent {tool, exit_code, is_error, output, report?}):
+  agentsec_tools                   list the eight tools with resolved path, source and version (read-only)
+  agentsec_doctor                  run each tool's offline doctor self-test (read-only)
+  agentsec_validate_preflight      agent-preflight check on a workspace path (+ optional catalog stats) (read-only)
+  agentsec_trustgate_scan          offline GitHub Actions -> AWS IAM OIDC trust audit (read-only)
+  agentsec_preflight_detect_scan   offline detection scan of agent traces, AgentIR reports or OTLP JSON (read-only)
+  agentsec_mcpmap_plan             offline candidate plan for an authorized scope; zero requests (read-only)
+  agentsec_aig_analyze             identity path queries against an existing AIG snapshot (read-only)
+  agentsec_run_catalog             import artifacts into an agent-catalog JSON file in the workspace
+  agentsec_run_incident            verify an AgentIR case and write report.json / timeline.jsonl / findings.ocsf.json
 
 Safety model:
   * Offline only; no downloads, no telemetry, no shell (tools are executed with argument arrays).
   * Tool arguments are paths relative to --workspace. Absolute paths, ".." traversal and symlinks
     that resolve outside the workspace are rejected.
-  * HTTP defaults to loopback; non-loopback listens require a bearer token. Browser requests
-    with a non-loopback Origin header are rejected.
-  * The server exposes a fixed allowlist of five tools; it does not forward arbitrary commands.
+  * --read-only removes agentsec_run_catalog and agentsec_run_incident; --tools enables only the named tools.
+  * HTTP defaults to loopback; non-loopback listens require a token. Browser requests with a
+    non-loopback Origin header are rejected.
+  * The server exposes a fixed allowlist of nine tools; it does not forward arbitrary commands.
 
 Examples:
   # Hermes Agent (~/.hermes/config.yaml) or OpenClaw (mcp.servers):
@@ -51,16 +60,39 @@ Examples:
   #   args: ["mcp", "serve", "--workspace", "/home/me/projects"]
   agentsec mcp serve --workspace /home/me/projects
 
-  # Open WebUI / NanoClaw (Streamable HTTP):
-  agentsec mcp serve --http 127.0.0.1:8765 --token "$AGENTSEC_MCP_TOKEN" --workspace /srv/workspace
+  # Strictly read-only subset:
+  agentsec mcp serve --read-only --tools agentsec_tools,agentsec_validate_preflight --workspace /home/me/projects
+
+  # Open WebUI / NanoClaw (Streamable HTTP; token from env avoids argv exposure):
+  export AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)"
+  agentsec mcp serve --http 127.0.0.1:8765 --workspace /srv/workspace
+  agentsec mcp serve --http 127.0.0.1:8765 --token-file /run/secrets/agentsec-token --workspace /srv/workspace
 `
 
-// envToken is kept separate so tests can reason about token selection.
-func mcpToken(flagValue string, flagSet bool) string {
-	if flagSet {
-		return strings.TrimSpace(flagValue)
+// resolveMCPToken picks the HTTP bearer token: explicit --token, --token-file,
+// or AGENTSEC_MCP_TOKEN. The two flags are mutually exclusive.
+func resolveMCPToken(flagValue string, flagSet bool, fileValue string, fileSet bool) (string, error) {
+	if flagSet && fileSet {
+		return "", fmt.Errorf("--token and --token-file cannot be combined")
 	}
-	return strings.TrimSpace(os.Getenv("AGENTSEC_MCP_TOKEN"))
+	if fileSet {
+		if strings.TrimSpace(fileValue) == "" {
+			return "", fmt.Errorf("--token-file requires a path")
+		}
+		data, err := os.ReadFile(fileValue)
+		if err != nil {
+			return "", fmt.Errorf("read token file: %v", err)
+		}
+		token := strings.TrimSpace(string(data))
+		if token == "" {
+			return "", fmt.Errorf("token file %q is empty", fileValue)
+		}
+		return token, nil
+	}
+	if flagSet {
+		return strings.TrimSpace(flagValue), nil
+	}
+	return strings.TrimSpace(os.Getenv("AGENTSEC_MCP_TOKEN")), nil
 }
 
 func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
@@ -85,6 +117,10 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	workspace := "."
 	tokenFlag := ""
 	tokenSet := false
+	tokenFileFlag := ""
+	tokenFileSet := false
+	readOnly := false
+	var allowTools []string
 	timeout := 2 * time.Minute
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -102,6 +138,34 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			useStdio = true
+		case "--read-only":
+			if strings.Contains(a, "=") {
+				fmt.Fprintf(env.stderr, "agentsec: mcp serve: --read-only takes no value\n")
+				return 1
+			}
+			readOnly = true
+		case "--tools":
+			val, ok := mcpFlagValue(rest, &i, "--tools")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --tools requires a comma-separated list of tool names")
+				return 1
+			}
+			for _, part := range strings.Split(val, ",") {
+				if name := strings.TrimSpace(part); name != "" {
+					allowTools = append(allowTools, name)
+				}
+			}
+			if len(allowTools) == 0 {
+				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --tools requires at least one tool name")
+				return 1
+			}
+		case "--token-file":
+			val, ok := mcpFlagValue(rest, &i, "--token-file")
+			if !ok {
+				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --token-file requires a path")
+				return 1
+			}
+			tokenFileFlag, tokenFileSet = val, true
 		case "--http":
 			val, ok := mcpFlagValue(rest, &i, "--http")
 			if !ok || strings.TrimSpace(val) == "" {
@@ -154,7 +218,11 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	if opts.BinDir == "" {
 		opts.BinDir = os.Getenv("AGENTSEC_BIN_DIR")
 	}
-	token := mcpToken(tokenFlag, tokenSet)
+	token, err := resolveMCPToken(tokenFlag, tokenSet, tokenFileFlag, tokenFileSet)
+	if err != nil {
+		fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", err)
+		return 1
+	}
 
 	if httpSet {
 		if _, _, err := net.SplitHostPort(httpAddr); err != nil {
@@ -174,14 +242,20 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		LookPath:  opts.LookPath,
 		GOOS:      opts.GOOS,
 		Timeout:   timeout,
+		ReadOnly:  readOnly,
+		Tools:     allowTools,
 	})
 	if err != nil {
 		fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", err)
 		return 1
 	}
+	mode := "read-write"
+	if readOnly {
+		mode = "read-only"
+	}
 
 	if !httpSet {
-		fmt.Fprintf(env.stderr, "agentsec mcp: stdio server ready (workspace %s, timeout %s)\n", srv.Workspace(), timeout)
+		fmt.Fprintf(env.stderr, "agentsec mcp: stdio server ready (workspace %s, %s, %d/%d tools, timeout %s)\n", srv.Workspace(), mode, len(srv.Tools()), len(mcpserver.ToolNames()), timeout)
 		// No signal context here: the stdio loop ends when the client closes
 		// stdin, and the default SIGINT/SIGTERM behaviour terminates promptly.
 		if err := srv.ServeStdio(context.Background(), env.stdin, env.stdout); err != nil {
@@ -205,7 +279,7 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		if token != "" {
 			auth = "bearer token required"
 		}
-		fmt.Fprintf(env.stderr, "agentsec mcp: Streamable HTTP at %s (workspace %s, %s, timeout %s)\n", mcpserver.ListenDescription(bound), srv.Workspace(), auth, timeout)
+		fmt.Fprintf(env.stderr, "agentsec mcp: Streamable HTTP at %s (workspace %s, %s, %s, %d/%d tools, timeout %s)\n", mcpserver.ListenDescription(bound), srv.Workspace(), mode, auth, len(srv.Tools()), len(mcpserver.ToolNames()), timeout)
 		serveErr = <-errCh
 	case serveErr = <-errCh:
 	}

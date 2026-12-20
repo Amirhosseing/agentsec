@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.2.x | Yes (alpha) |
-| < 0.2 | No |
+| 0.3.x | Yes (alpha) |
+| < 0.3 | No |
 
 AgentSec is alpha software. Fixes are applied to the latest release and `main`.
 
@@ -37,13 +37,16 @@ You can expect acknowledgment within a few days and a coordinated disclosure tim
   - Injecting extra flags or shell syntax through tool arguments; any path that leads to a shell instead of direct `exec` argument arrays.
   - HTTP auth/origin bypass: accessing `/mcp` without the configured bearer token, token comparison leaks, accepting non-loopback `Origin` headers, starting a non-loopback listener without a token, or bypassing the 1 MiB body cap / method restrictions.
   - MCP protocol issues: stdout pollution on stdio, missing `isError` on failed operations, a tool that reports findings as transport/setup errors or vice versa, or crashes/hangs from malformed JSON-RPC.
-  - Exposing a tool outside the five documented names or turning `agentsec_*` tools into arbitrary command execution.
+  - Exposing a tool outside the nine documented names or turning `agentsec_*` tools into arbitrary command execution.
+  - Bypassing `--read-only` or `--tools` filters (for example a writing tool exposed or callable when disabled), or bypassing `--token-file` / token mutual-exclusion checks; leaking token file contents in logs or tool output.
+  - Tool argument injection through validated fields (`repo`, `query`, `fail_on`, `format`, enum values) or reporting exit 2 findings as a tool error (or a setup failure as findings).
+  - Release integrity: SBOM content not matching the bundled binaries or `tools.lock`, missing/invalid build-provenance attestations, or a download path that bypasses `tools.sha256` verification.
 
 ## Out of scope
 
 - Vulnerabilities in the individual tools themselves (report to that tool's repository).
 - Vulnerabilities in third-party agent runtimes (Hermes, OpenClaw, NanoClaw, Open WebUI) or their MCP clients; report those upstream.
-- Documented limitations (launcher rather than code merge; pinned versions; no signed bundle metadata yet; missing Windows arm64 bundle; MCP server is an allowlisted tool surface with path confinement, not an OS sandbox; HTTP transport has no built-in TLS; no platform-specific telemetry parsers for those four runtimes yet).
+- Documented limitations (launcher rather than code merge; pinned versions; no independent cosign-style signatures beyond GitHub build-provenance attestations yet; missing Windows arm64 bundle; MCP server is an allowlisted tool surface with path confinement, not an OS sandbox; HTTP transport has no built-in TLS, rate limiting or audit log; no platform-specific telemetry parsers for those four runtimes yet).
 - Attacks requiring the operator to intentionally set `AGENTSEC_BIN_DIR` to an attacker-controlled directory, bind the MCP HTTP server to an untrusted network without a token/TLS/firewall, or point `--workspace` at a directory they do not trust the agent to read or modify.
 
 ## Safe harbor

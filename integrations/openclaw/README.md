@@ -8,7 +8,7 @@ OpenClaw connects MCP servers through `mcp.servers` in `~/.openclaw/openclaw.jso
 2. Merge the `mcp.servers.agentsec` entry from [`config.snippet.json5`](config.snippet.json5) into `~/.openclaw/openclaw.json`, setting:
    - `command` to the absolute path of your `agentsec` binary;
    - `--workspace` and `cwd` to the directory OpenClaw may inspect (tool paths are relative to it);
-   - optionally narrow `toolFilter.include` (for example `["agentsec_tools", "agentsec_doctor", "agentsec_validate_preflight"]`) to keep the server read-only.
+   - optionally narrow `toolFilter.include` (for example `["agentsec_tools", "agentsec_doctor", "agentsec_validate_preflight", "agentsec_trustgate_scan", "agentsec_aig_analyze"]`) or add `"--read-only"` to `args` to keep the server read-only (seven read-only tools; the two `agentsec_run_*` writing tools are removed).
 3. Verify:
 
    ```sh

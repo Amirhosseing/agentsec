@@ -13,6 +13,38 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Shell completion (`agentsec completions bash|zsh|fish|powershell`).
 - Windows arm64 bundle when all tools publish that asset.
 
+## [0.3.0] - 2026-12-20
+
+MCP v2 (nine tools, annotations, structured results, read-only mode), verifiable releases (pinned digests, SBOM, provenance attestations) and a 3-OS bundle test matrix.
+
+### Added
+
+- **MCP v2 — richer, safer agent surface** (`internal/mcpserver`, `cmd/agentsec/mcp.go`):
+  - **Nine allowlisted tools** — the five existing tools plus four read-only scans: `agentsec_trustgate_scan` (offline GitHub Actions → AWS IAM OIDC trust audit; `path`, optional `repo`, `context`, `fail_on`, `format`), `agentsec_preflight_detect_scan` (offline telemetry/AgentIR/OTLP scan using the bundle's rules; `path`, optional `format`, `fail_on`, `output_format`), `agentsec_mcpmap_plan` (offline plan mode only, zero requests, no active probing or inventory writes; `scope`, optional `passive_fixture`, `format`) and `agentsec_aig_analyze` (identity path queries on an existing snapshot; `snapshot`, optional `query`, `fail_on`, `format`). Enum, repo, query ID and path arguments are validated before execution; exit code 2 (findings at threshold) is a successful result, exit 1/timeouts are `isError: true`.
+  - **Structured results:** every tool advertises an `outputSchema` and returns `structuredContent` `{tool, exit_code, is_error, output, report?}`. JSON-returning tools parse stdout into `report` and return the pure JSON document as `content[0].text`; recipe/text tools keep their text and `[agentsec exit code: N]` suffix.
+  - **Annotations and titles:** MCP `annotations` (`readOnlyHint` true for the seven read-only tools and false for the two writing tools, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`) plus human-readable `title` so Hermes, OpenClaw and Open WebUI can auto-approve reads and gate writes.
+  - **`--read-only`** exposes only the seven read-only tools; disabled tools disappear from `tools/list` and return JSON-RPC `-32602` (`tool not enabled`). **`--tools a,b,c`** enables only the named tools; unknown, disabled or empty lists fail at startup.
+  - **`--token-file FILE`** reads the HTTP bearer token from a file (trimmed); mutually exclusive with `--token`. The docs and examples now use `AGENTSEC_MCP_TOKEN` or `--token-file` so tokens do not appear in process listings.
+  - Tool-call logs now include mode and enabled count (for example `read-only, 2/9 tools`); server instructions describe read-only vs writing tools and structured results.
+- **Release integrity**:
+  - `tools.sha256` pins SHA-256 digests for all 40 release assets downloaded by `bundle-tools.sh` plus the three source archives used for `share/` (composed from the tool repositories' published checksums; independently spot-checked). `bundle-tools.sh` verifies every download and source archive with `sha256sum` or `shasum` and fails closed on missing digests or mismatches (`--sha256 FILE` override).
+  - `scripts/make-sbom.py` generates a CycloneDX 1.5 SBOM (`sbom.cdx.json`) per bundle: metadata component `agentsec`, the eight tool binaries as components with SHA-256 hashes and sizes, versions from `tools.lock`, and source repository references. The SBOM ships inside each archive and as a separate `agentsec_<version>_<os>_<arch>.cdx.json` release asset.
+  - Release publish job now writes `checksums.txt` covering archives and SBOMs, creates GitHub build-provenance attestations (`actions/attest-build-provenance`, permissions `id-token: write`, `attestations: write`) for all archives, SBOMs and `checksums.txt`, and then publishes the release.
+  - All GitHub Actions are pinned to full commit SHAs with version comments; added `.github/dependabot.yml` for weekly `gomod` and `github-actions` updates.
+  - CI additions: `lint` job running `staticcheck v0.8.2` and `govulncheck v1.11.0`, and `go test -race ./...` on Linux. Removed dead code flagged by staticcheck (`envBinDir`, unused test type) and tightened an unchecked test error.
+- **Testing and CI**:
+  - `internal/toolset/run_test.go` uses a re-executed helper process (no shell, no compiled fakes) to test `Run`, `Capture`, `CaptureContext` (streams, exit codes, working directory, context timeout/cancel → exit 124) and `VersionOutputContext` (probe success, fallback, no version, canceled context). `internal/toolset` coverage rises from 43.3% to ~93%.
+  - `cmd/agentsec` fake helper binaries are now built once per test run and cached instead of being rebuilt for every test, cutting the package test time roughly in half; `cmd/agentsec` coverage ~84%.
+  - New MCP tests cover tool annotations/outputSchema/structuredContent, read-only and `--tools` filtering, all nine tools with fake exec (argument construction, JSON report parsing, exit 2 vs exit 1, enum/path validation), `--token-file` resolution, CLI flag errors, and a restricted stdio round-trip.
+  - `scripts/mcp-smoke-test.py` extended from 18 to **24 checks** (nine tools, annotations, structuredContent, all four new read-only tools against the real bundle, `--read-only` enforcement, `--token-file` HTTP startup).
+  - `bundle-demo` CI job now runs as a matrix on **ubuntu, windows and macos**: builds the bundle for the host target, verifies pinned downloads, generates and validates the SBOM, runs tool discovery, doctor, the 14-check bundle smoke test, the 24-check MCP smoke test and the bundled quickstart (Ubuntu only uploads the artifact).
+  - Release workflow sets up Python for SBOM generation and zip packaging and uploads `*.cdx.json` artifacts.
+
+### Changed
+
+- Version bumped to **0.3.0**.
+- README, integration guides and architecture diagram updated for v0.3.0, nine MCP tools, read-only mode, token handling, release integrity and the 3-OS matrix. Prefer `AGENTSEC_MCP_TOKEN` or `--token-file` over `--token` in examples.
+
 ## [0.2.0] - 2026-12-19
 
 AgentSec can now be used by AI-agent runtimes directly: a built-in MCP server plus integration guides for Hermes Agent, OpenClaw, NanoClaw and Open WebUI.
@@ -83,6 +115,7 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.1.0

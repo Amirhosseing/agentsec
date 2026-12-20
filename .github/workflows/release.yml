@@ -6,12 +6,14 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     name: bundle ${{ matrix.os }}/${{ matrix.arch }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -22,11 +24,14 @@ jobs:
           - { os: darwin, arch: arm64, ext: "", archive: tar.gz }
           - { os: windows, arch: amd64, ext: ".exe", archive: zip }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27.5"
           cache: true
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
       - name: Test
         run: go test ./...
       - name: Build agentsec launcher
@@ -36,8 +41,17 @@ jobs:
           VERSION: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
         run: bash scripts/build-release.sh
-      - name: Bundle pinned tool binaries
+      - name: Bundle pinned tool binaries (SHA-256 verified)
         run: bash scripts/bundle-tools.sh --os "${{ matrix.os }}" --arch "${{ matrix.arch }}" --bundle-dir dist/bundle
+      - name: Generate CycloneDX SBOM
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="agentsec_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}"
+          python scripts/make-sbom.py --bundle dist/bundle --version "$VERSION" \
+            --platform "${{ matrix.os }}/${{ matrix.arch }}" --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --output dist/bundle/sbom.cdx.json
+          cp dist/bundle/sbom.cdx.json "dist/${NAME}.cdx.json"
       - name: Package bundle
         run: |
           set -euo pipefail
@@ -46,36 +60,54 @@ jobs:
           cd dist
           mv bundle "$NAME"
           if [ "${{ matrix.archive }}" = "zip" ]; then
-            python3 -c "import shutil; shutil.make_archive('${NAME}', 'zip', '.', '${NAME}')"
+            python -c "import shutil; shutil.make_archive('${NAME}', 'zip', '.', '${NAME}')"
           else
             tar -czf "${NAME}.tar.gz" "${NAME}"
           fi
           ls -lh
       - name: Upload package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agentsec-${{ matrix.os }}-${{ matrix.arch }}
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.cdx.json
 
   publish:
-    name: publish GitHub release
+    name: publish GitHub release with checksums and provenance
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: assets
           merge-multiple: true
-      - name: Generate checksums and publish
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd assets
+          sha256sum *.tar.gz *.zip *.cdx.json > checksums.txt
+          cat checksums.txt
+      - name: Attest build provenance for bundles, SBOMs and checksums
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            assets/*.tar.gz
+            assets/*.zip
+            assets/*.cdx.json
+            assets/checksums.txt
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd assets
-          sha256sum *.tar.gz *.zip > checksums.txt
           gh release create "${GITHUB_REF_NAME}" ./* \
             --title "AgentSec ${GITHUB_REF_NAME}" \
             --generate-notes \

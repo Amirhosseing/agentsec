@@ -125,7 +125,7 @@ func TestExecute(t *testing.T) {
 	code, err = Execute(optRecipe, nil, "", func(name string) (toolset.Resolved, bool) {
 		return toolset.Resolved{Tool: toolset.Tool{Name: name, Binary: name}, Found: name != "catalog"}, true
 	}, func(string, []string) int { return 0 }, &progress)
-	if code != 1 {
-		t.Errorf("missing required first step code = %d", code)
+	if code != 1 || err != nil {
+		t.Errorf("missing required first step = code %d err %v", code, err)
 	}
 }

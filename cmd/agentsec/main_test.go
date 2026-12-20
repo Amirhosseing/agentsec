@@ -8,10 +8,26 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Amirhosseing/agentsec/internal/version"
 )
+
+var (
+	fakeBuildMu    sync.Mutex
+	fakeBuildCache = map[string]string{}
+	fakeCacheRoot  string
+)
+
+// TestMain removes the shared fake-tool build cache after all tests finish.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fakeCacheRoot != "" {
+		_ = os.RemoveAll(fakeCacheRoot)
+	}
+	os.Exit(code)
+}
 
 func TestUsageVersionTools(t *testing.T) {
 	var out, errBuf bytes.Buffer
@@ -97,6 +113,14 @@ func TestMCPCLI(t *testing.T) {
 		{[]string{"mcp", "serve", "--workspace="}, "requires a directory"},
 		{[]string{"mcp", "serve", "--bogus"}, "unknown argument"},
 		{[]string{"mcp", "serve", "extra"}, "unknown argument"},
+		{[]string{"mcp", "serve", "--read-only=true"}, "takes no value"},
+		{[]string{"mcp", "serve", "--tools"}, "requires a comma-separated list"},
+		{[]string{"mcp", "serve", "--tools", " , "}, "requires at least one tool name"},
+		{[]string{"mcp", "serve", "--tools", "agentsec_nope"}, "unknown MCP tool"},
+		{[]string{"mcp", "serve", "--read-only", "--tools", "agentsec_run_catalog"}, "disabled by --read-only"},
+		{[]string{"mcp", "serve", "--token-file"}, "requires a path"},
+		{[]string{"mcp", "serve", "--http", "0.0.0.0:0", "--token-file", filepath.Join(t.TempDir(), "missing-token")}, "read token file"},
+		{[]string{"mcp", "serve", "--http", "0.0.0.0:0", "--token", "a", "--token-file", "b"}, "cannot be combined"},
 	}
 	for _, c := range cases {
 		errBuf.Reset()
@@ -156,6 +180,65 @@ func TestMCPCLI(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(callResp.Result.Content[0].Text), &toolsReport); err != nil || toolsReport.Found != 0 || toolsReport.Total != 8 {
 		t.Errorf("agentsec_tools with empty bin dir = %+v (%v)", toolsReport, err)
+	}
+
+	// --read-only plus --tools restricts tools/list and reports the mode at startup.
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"--bin-dir", empty, "mcp", "serve", "--read-only", "--tools", "agentsec_tools,agentsec_validate_preflight", "--workspace", work}, strings.NewReader(input), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("restricted stdio serve exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "read-only, 2/9 tools") {
+		t.Errorf("restricted startup log = %q", errBuf.String())
+	}
+	lines = strings.Split(strings.TrimSpace(out.String()), "\n")
+	var listResp struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Result.Tools) != 2 || listResp.Result.Tools[0].Name != "agentsec_tools" || listResp.Result.Tools[1].Name != "agentsec_validate_preflight" {
+		t.Errorf("restricted tools/list = %+v", listResp.Result.Tools)
+	}
+}
+
+func TestResolveMCPToken(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "token.txt")
+	if err := os.WriteFile(file, []byte("  file-token-123\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(empty, []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := resolveMCPToken("", false, file, true); err != nil || tok != "file-token-123" {
+		t.Errorf("token file = %q, %v", tok, err)
+	}
+	if _, err := resolveMCPToken("", false, empty, true); err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Errorf("empty token file error = %v", err)
+	}
+	if _, err := resolveMCPToken("", false, filepath.Join(dir, "nope"), true); err == nil {
+		t.Error("missing token file should fail")
+	}
+	if _, err := resolveMCPToken("flag", true, file, true); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+		t.Errorf("combined tokens error = %v", err)
+	}
+	if tok, err := resolveMCPToken("  flag-token ", true, "", false); err != nil || tok != "flag-token" {
+		t.Errorf("flag token = %q, %v", tok, err)
+	}
+	t.Setenv("AGENTSEC_MCP_TOKEN", " env-token ")
+	if tok, err := resolveMCPToken("", false, "", false); err != nil || tok != "env-token" {
+		t.Errorf("env token = %q, %v", tok, err)
+	}
+	if tok, err := resolveMCPToken("", true, "", false); err != nil || tok != "" {
+		t.Errorf("explicit empty token should win over env: %q, %v", tok, err)
 	}
 }
 
@@ -304,25 +387,72 @@ func buildFakes(t *testing.T, dir string) {
 
 func writeFakeTool(t *testing.T, dir, name, mode string) {
 	t.Helper()
-	// Build a tiny Go helper binary per tool that emulates the real binary's
-	// CLI surface. This works on all OSes (no shell scripts needed).
-	srcDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(fakeToolSource(mode)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module fake\n\ngo 1.27.5\n"), 0o644); err != nil {
+	// Copy a tiny Go helper binary that emulates the real binary's CLI
+	// surface. This works on all OSes (no shell scripts needed). Each
+	// (name, mode) pair is built once per test run and cached, which keeps the
+	// suite fast instead of rebuilding the same helpers in every test.
+	built := cachedFakeTool(t, name, mode)
+	data, err := os.ReadFile(built)
+	if err != nil {
 		t.Fatal(err)
 	}
 	binName := name
 	if runtime.GOOS == "windows" {
 		binName += ".exe"
 	}
-	outPath := filepath.Join(dir, binName)
+	if err := os.WriteFile(filepath.Join(dir, binName), data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cachedFakeTool(t *testing.T, name, mode string) string {
+	t.Helper()
+	fakeBuildMu.Lock()
+	defer fakeBuildMu.Unlock()
+	key := name + "|" + mode
+	if p, ok := fakeBuildCache[key]; ok {
+		return p
+	}
+	if fakeCacheRoot == "" {
+		root, err := os.MkdirTemp("", "agentsec-fake-tools-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fakeCacheRoot = root
+	}
+	srcDir, err := os.MkdirTemp(fakeCacheRoot, "src-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(srcDir)
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(fakeToolSource(mode)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module fake\n\ngo 1.27.5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(fakeCacheRoot, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binName := name
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	safeKey := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, key)
+	outPath := filepath.Join(binDir, safeKey+"_"+binName)
 	cmd := exec.Command("go", "build", "-o", outPath, ".")
 	cmd.Dir = srcDir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build fake %s: %v\n%s", name, err, out)
 	}
+	fakeBuildCache[key] = outPath
+	return outPath
 }
 
 func fakeToolSource(mode string) string {

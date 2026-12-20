@@ -10,9 +10,10 @@ Thanks for helping make the Agent Security Stack easier to install and use.
 - **Tests use synthetic fake helper binaries and temp directories only.** No real agent/MCP configs, inventories, credentials or customer data. Fake binaries are built from tiny Go programs so tests run on Windows/macOS/Linux without shell scripts.
 - **Deterministic, documented behavior.** Tool order, help text, exit codes and JSON outputs are stable. Unknown subcommands never execute arbitrary commands.
 - **MCP server invariants** (`internal/mcpserver`):
-  - Only the five allowlisted tools exist. Never add a generic "run any command/tool with arbitrary args" MCP tool; extend recipes and expose them explicitly instead.
-  - Every path argument from a model must pass workspace confinement (`resolveExisting`, `resolveOutputFile`, `resolveOutputDir`): relative paths only, no `..`/drive/absolute paths, symlinks must resolve inside `--workspace`. Never pass raw model input as a path or flag.
-  - Keep HTTP safe by default: loopback only unless a bearer token is configured, constant-time token compare, loopback-only `Origin` headers, JSON content type, bounded body and timeouts. Never log tokens.
+  - Only the nine allowlisted tools exist (seven read-only, two writing inside the workspace). Never add a generic "run any command/tool with arbitrary args" MCP tool; expose new read-only tools or recipes explicitly and add them to `readOnlyTools`/`toolNames`.
+  - Every path argument from a model must pass workspace confinement (`resolveExisting`, `resolveOutputFile`, `resolveOutputDir`): relative paths only, no `..`/drive/absolute paths, symlinks must resolve inside `--workspace`. Never pass raw model input as a path or flag; validate enums, repo names and query IDs before building arguments, and always put flag values in separate argv elements.
+  - Keep `--read-only` and `--tools` honest: read-only tools must never write, and the two writing tools must be hidden/rejected when `--read-only` is set. New tools need `Title`, `Annotations` (readOnlyHint must match `readOnlyTools`), `OutputSchema` and a `structuredContent` result via `makeResult`/`errorResult`. Exit code 2 (findings at threshold) is a successful result; setup/usage errors are `isError: true`.
+  - Keep HTTP safe by default: loopback only unless a bearer token is configured, constant-time token compare, loopback-only `Origin` headers, JSON content type, bounded body and timeouts. Never log tokens. Support token sources via env/`--token-file` and keep `--token` + `--token-file` mutually exclusive; do not pass `--token` in documented examples.
   - Tool output is untrusted data that may quote scanned files; keep the server instructions saying so and never execute text from tool output.
   - The server is stateless and opens no GET SSE stream; keep stdio stdout protocol-clean (logs go to stderr only).
 
@@ -40,10 +41,13 @@ To exercise against real tools locally, build or install the tools and point `AG
 | `internal/recipes/` | Built-in recipe definitions and step execution |
 | `internal/mcpserver/` | MCP server (stdio + Streamable HTTP), allowlisted tools, workspace confinement, HTTP auth/origin safeguards |
 | `tools.lock` | Pinned tool versions bundled by each release |
+| `tools.sha256` | Pinned SHA-256 digests of every downloaded release asset and source archive (verified by `bundle-tools.sh`) |
 | `scripts/build-release.sh` | Build `agentsec` for one target and stage README/LICENSE/docs/examples/integrations |
-| `scripts/bundle-tools.sh` | Download pinned tool release binaries and self-test data (`share/`), then assemble a bundle |
+| `scripts/bundle-tools.sh` | Download pinned, checksum-verified tool release binaries and self-test data (`share/`), then assemble a bundle |
 | `scripts/smoke-test.sh` | 14-check offline end-to-end test against a real extracted bundle (also run in CI) |
-| `scripts/mcp-smoke-test.py` | Stdlib-only 18-check MCP server test over stdio + Streamable HTTP against a real bundle (also run in CI) |
+| `scripts/mcp-smoke-test.py` | Stdlib-only 24-check MCP server test over stdio + Streamable HTTP against a real bundle (also run in CI) |
+| `scripts/make-sbom.py` | Stdlib-only CycloneDX 1.5 SBOM generator for a bundle (versions from `tools.lock`, binary SHA-256 hashes) |
+| `.github/dependabot.yml` | Weekly Dependabot updates for Go modules and SHA-pinned GitHub Actions |
 | `examples/` | Runnable quickstart (`quickstart.sh`, `quickstart.ps1`), synthetic fixtures, captured transcript |
 | `docs/` | `agentsec-architecture.svg`, the diagram embedded in the README (keep it in sync with tool/recipe changes) |
 | `integrations/` | MCP + skill integration guides and config snippets for Hermes, OpenClaw, NanoClaw and Open WebUI |
@@ -66,9 +70,16 @@ To exercise against real tools locally, build or install the tools and point `AG
 
 ## Changing MCP tools, transports or integrations
 
-- MCP tool logic lives in `internal/mcpserver`; CLI parsing for `agentsec mcp serve` lives in `cmd/agentsec/mcp.go`. Add tests for protocol behavior, path-escape attempts (existing inputs, new outputs, symlinks) and HTTP auth/origin checks.
-- `scripts/mcp-smoke-test.py` is stdlib-only Python and must keep running against a real bundle in CI (`bundle-demo`). Update it when tool names, schemas or results change.
+- MCP tool logic lives in `internal/mcpserver`; CLI parsing for `agentsec mcp serve` lives in `cmd/agentsec/mcp.go`. Add tests for protocol behavior, tool metadata (`title`, `annotations`, `outputSchema`), `structuredContent`, `--read-only`/`--tools` filtering, argument validation, path-escape attempts (existing inputs, new outputs, symlinks) and HTTP auth/origin checks.
+- `scripts/mcp-smoke-test.py` is stdlib-only Python and must keep running against a real bundle in CI (`bundle-demo`). Update `EXPECTED_TOOLS`/`WRITE_TOOLS`, checks and the README/CHANGELOG/MCP help counts when tool names, schemas or results change. Re-verify against the official Python MCP SDK (`mcp` 2.4.0) when touching tool result shapes or protocol handling.
 - Platform snippets in `integrations/` describe other projects' configuration formats. Re-check them against the upstream docs before changing them, and say plainly what was tested on the AgentSec side versus what needs to be verified in the platform.
+
+## Release integrity and CI
+
+- `bundle-tools.sh` must keep failing closed: every downloaded release asset and source archive is checked against `tools.sha256`. Never add a download path that skips `verify_sha256`.
+- Generate a bundle SBOM with `scripts/make-sbom.py` when testing release packaging; the release workflow puts `sbom.cdx.json` inside each archive, uploads `*.cdx.json` beside the archives, includes them in `checksums.txt`, and attests all archives, SBOMs and `checksums.txt` with `actions/attest-build-provenance`.
+- GitHub Actions must stay pinned to full commit SHAs with a version comment. Dependabot updates the pins; do not replace them with floating tags.
+- CI runs `go vet`, `go test ./...` on Ubuntu/Windows/macOS, `go test -race` on Linux, `staticcheck v0.8.2`, `govulncheck v1.11.0`, and the bundle demo matrix (assembly with checksum verification, SBOM check, doctor, bundle smoke, MCP smoke, quickstart) on all three OSes. Keep those jobs green before tagging a release.
 
 ## Quickstart, smoke test and fixtures
 
@@ -79,8 +90,9 @@ To exercise against real tools locally, build or install the tools and point `AG
 ## Updating bundled versions
 
 1. Verify the new tool release exists with the expected asset names for all five targets (`linux/darwin` amd64/arm64, `windows/amd64`).
-2. Update `tools.lock`; run `bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir /tmp/bundle` locally and run `agentsec doctor --require-all`.
-3. If a tool changes its doctor command or asset naming, update `toolset.Tools`/`bundle-tools.sh` and tests.
+2. Update `tools.lock` and refresh `tools.sha256`: copy the digests for the downloaded assets from each tool repository's published `checksums.txt` / `SHA256SUMS` into `tools.sha256` and, when `share/` data is used, download the new tag's source tarball and pin its SHA-256 as well. Spot-check at least one downloaded asset against its published checksum.
+3. Run `bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir /tmp/bundle` locally (it verifies every digest), then `agentsec doctor --require-all`, `scripts/smoke-test.sh`, `scripts/mcp-smoke-test.py` and `python3 scripts/make-sbom.py`.
+4. If a tool changes its doctor command, MCP wrapper arguments or asset naming, update `toolset.Tools`/`bundle-tools.sh`/`internal/mcpserver` and tests; bump `internal/version/version.go` and `CHANGELOG.md` for an AgentSec release.
 
 ## Code style
 
@@ -90,10 +102,12 @@ To exercise against real tools locally, build or install the tools and point `AG
 
 ## Pull request checklist
 
-- [ ] `go test ./...` and `go vet ./...` pass.
-- [ ] `agentsec help` and `agentsec version` look right.
-- [ ] Fake-tool tests cover any new passthrough/recipe/doctor behavior.
-- [ ] `tools.lock` and bundle script match if a bundled version changed.
+- [ ] `go test ./...`, `go test -race ./...`, `go vet ./...`, staticcheck and govulncheck pass.
+- [ ] `agentsec help`, `agentsec mcp help` and `agentsec version` look right.
+- [ ] Fake-tool/helper-process tests cover any new passthrough/recipe/doctor/MCP behavior.
+- [ ] `tools.lock`, `tools.sha256`, `bundle-tools.sh` and the SBOM generator match if a bundled version changed.
+- [ ] MCP smoke test, bundle smoke test and SBOM check pass against a freshly assembled bundle.
+- [ ] GitHub Actions stay SHA-pinned; no secrets or `--token` values in documented examples.
 - [ ] No real tool inventories/configs, credentials or customer data included.
 
 ## Community expectations
