@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net"
@@ -27,37 +29,47 @@ Usage:
 Serve flags:
   --listen ADDR      listen address (default "127.0.0.1:8080")
   --workspace DIR    directory tools may access; every action path is relative to it (default ".")
-  --read-only        expose only the ten read-only tools (hide catalog/incident writes)
-  --tools NAMES      comma-separated allowlist of tool names to enable (default: all twelve)
+  --read-only        expose only the eleven read-only tools (hide catalog/incident writes)
+  --tools NAMES      comma-separated allowlist of tool names to enable (default: all thirteen)
   --token TOKEN      require "Authorization: Bearer TOKEN" (or AGENTSEC_WEB_TOKEN).
                      Required when --listen is not a loopback address. Prefer --token-file or the
                      environment variable: --token is visible in process listings.
   --token-file FILE  read the bearer token from FILE (mutually exclusive with --token)
+  --tokens-file FILE JSON file of named bearer tokens with roles (viewer|operator); mutually
+                     exclusive with --token, --token-file and AGENTSEC_WEB_TOKEN
+  --tls-cert FILE    PEM certificate chain enabling HTTPS (requires --tls-key)
+  --tls-key FILE     PEM private key enabling HTTPS (requires --tls-cert)
   --timeout DUR      per tool-call timeout as a Go duration (default 2m)
   --bin-dir DIR      directory containing the AgentSec tools (same as AGENTSEC_BIN_DIR)
-  --audit-log FILE   append one JSON line per tool call to FILE (tool, args, exit, error, duration)
-  --rate-limit N     cap tool-call requests per second (float; default 0 = unlimited)
+  --audit-log FILE   append one JSON line per tool call to FILE (time, tool, args, exit, error, duration, actor, role, remote_ip)
+  --rate-limit N     cap tool/upload requests per second (float; default 0 = unlimited)
 
 Healthcheck flags:
   --url URL          URL to probe (default "http://127.0.0.1:8080/healthz")
   --timeout DUR      request timeout (default 5s)
+  --ca FILE          PEM root CA bundle used to verify https targets (for private/self-signed certs)
 
 JSON API (all under the same origin as the GUI):
   GET  /healthz                 liveness probe {"ok":true,...} (public)
-  GET  /api/tools               enabled tool definitions, workspace and server mode (auth)
+  GET  /metrics                 Prometheus text metrics: tool calls, durations, jobs, rate limits (auth)
+  GET  /api/tools               enabled tool definitions, principal role, workspace and mode (auth)
   POST /api/tool/<name>         call one allowlisted tool with a JSON arguments object (auth)
+  GET  /api/jobs                list recent jobs with status (auth)
   POST /api/jobs                start an async tool call -> {"id": ...} (auth); stream progress at
-  GET  /api/jobs/<id>/events    Server-Sent Events: progress lines, result, done (auth)
-  DELETE /api/jobs/<id>         cancel a running job (auth)
+  GET  /api/jobs/<id>           fetch a job snapshot: status, progress lines and result (auth)
+  GET  /api/jobs/<id>/events    Server-Sent Events: progress lines, result, done; resumable with Last-Event-ID (auth)
+  DELETE /api/jobs/<id>         cancel a running job (auth, operator)
   GET  /api/workspace?path=DIR  list a workspace directory (auth)
-  POST /api/upload?path=FILE    upload a file (<= 2 MiB, octet-stream) into the workspace (auth, not read-only)
+  GET  /api/preview?path=FILE   read-only text preview of a workspace file (<= 64 KiB) (auth)
+  POST /api/upload?path=FILE    upload a file (<= 2 MiB, octet-stream) into the workspace (auth, operator, not read-only)
 
 Security model:
-  * Same twelve allowlisted tools, workspace confinement, read-only mode, timeouts and
+  * Same thirteen allowlisted tools, workspace confinement, read-only mode, timeouts and
     locking as "agentsec mcp serve".
-  * --audit-log FILE appends one JSON line per tool call; --rate-limit N caps tool/upload requests per second.
-  * HTTP defaults to loopback; a non-loopback listen without a token is refused at startup.
-    Browser API requests without a token must be same-origin or loopback.
+  * --tokens-file adds named viewer/operator tokens: viewers only see and call read-only tools
+    and cannot upload files or cancel jobs. --tls-cert/--tls-key serve HTTPS (TLS 1.2+).
+  * HTTP defaults to loopback; a non-loopback listen without a token or tokens file is refused
+    at startup. Browser API requests without a token must be same-origin or loopback.
   * One embedded offline page: no CDN, no inline script, strict Content-Security-Policy,
     1 MiB JSON / 2 MiB upload body caps, no-store API responses.
   * Jobs are in-memory and bounded (32 jobs, 2000 progress lines each); uploads stay inside --workspace.
@@ -65,6 +77,7 @@ Security model:
 Examples:
   agentsec web --workspace /home/me/projects
   agentsec web --listen 127.0.0.1:8080 --read-only --workspace /srv/workspace
+  agentsec web --listen 0.0.0.0:8443 --tls-cert cert.pem --tls-key key.pem --tokens-file tokens.json --workspace /workspace
   export AGENTSEC_WEB_TOKEN="$(openssl rand -hex 32)"
   agentsec web --listen 0.0.0.0:8080 --workspace /workspace
 `
@@ -91,6 +104,10 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	timeout := 2 * time.Minute
 	auditLogPath := ""
 	rateLimit := 0.0
+	tokensFile := ""
+	tokensFileSet := false
+	tlsCertPath := ""
+	tlsKeyPath := ""
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		name := a
@@ -150,6 +167,27 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			tokenFileFlag, tokenFileSet = val, true
+		case "--tokens-file":
+			val, ok := mcpFlagValue(rest, &i, "--tokens-file")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: web: --tokens-file requires a path")
+				return 1
+			}
+			tokensFile, tokensFileSet = val, true
+		case "--tls-cert":
+			val, ok := mcpFlagValue(rest, &i, "--tls-cert")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: web: --tls-cert requires a PEM certificate file")
+				return 1
+			}
+			tlsCertPath = val
+		case "--tls-key":
+			val, ok := mcpFlagValue(rest, &i, "--tls-key")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: web: --tls-key requires a PEM private key file")
+				return 1
+			}
+			tlsKeyPath = val
 		case "--timeout":
 			val, ok := mcpFlagValue(rest, &i, "--timeout")
 			if !ok {
@@ -196,8 +234,12 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	if opts.BinDir == "" {
 		opts.BinDir = os.Getenv("AGENTSEC_BIN_DIR")
 	}
-	token, err := resolveToken(tokenFlag, tokenSet, tokenFileFlag, tokenFileSet, "AGENTSEC_WEB_TOKEN")
+	auth, err := resolveAuth(tokenFlag, tokenSet, tokenFileFlag, tokenFileSet, tokensFile, tokensFileSet, "AGENTSEC_WEB_TOKEN")
 	if err != nil {
+		fmt.Fprintf(env.stderr, "agentsec: web: %v\n", err)
+		return 1
+	}
+	if err := loadTLS(tlsCertPath, tlsKeyPath); err != nil {
 		fmt.Fprintf(env.stderr, "agentsec: web: %v\n", err)
 		return 1
 	}
@@ -205,8 +247,8 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		fmt.Fprintf(env.stderr, "agentsec: web: invalid --listen address %q: %v\n", listen, err)
 		return 1
 	}
-	if token == "" && !mcpserver.IsLoopbackListen(listen) {
-		fmt.Fprintf(env.stderr, "agentsec: web: refusing to listen on non-loopback address %q without a token (--token-file FILE, --token, or AGENTSEC_WEB_TOKEN)\n", listen)
+	if !auth.Required() && !mcpserver.IsLoopbackListen(listen) {
+		fmt.Fprintf(env.stderr, "agentsec: web: refusing to listen on non-loopback address %q without a token or --tokens-file (--token-file FILE, --token, or AGENTSEC_WEB_TOKEN)\n", listen)
 		return 1
 	}
 	var auditLog io.Writer
@@ -239,21 +281,27 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	if readOnly {
 		mode = "read-only"
 	}
-	auth := "no auth (loopback only)"
-	if token != "" {
-		auth = "bearer token required"
+	authDesc := auth.Describe()
+	scheme := "http"
+	if tlsCertPath != "" {
+		scheme = "https"
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ready := make(chan net.Addr, 1)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- webui.Serve(ctx, listen, srv, token, func(a net.Addr) { ready <- a })
+		errCh <- webui.ServeWithOptions(ctx, webui.Options{
+			Addr:        listen,
+			Auth:        auth,
+			TLSCertFile: tlsCertPath,
+			TLSKeyFile:  tlsKeyPath,
+		}, srv, func(a net.Addr) { ready <- a })
 	}()
 	var serveErr error
 	select {
 	case bound := <-ready:
-		fmt.Fprintf(env.stderr, "agentsec web: GUI at http://%s/ (workspace %s, %s, %s, %d/%d tools, timeout %s)\n", bound.String(), srv.Workspace(), mode, auth, len(srv.Tools()), len(mcpserver.ToolNames()), timeout)
+		fmt.Fprintf(env.stderr, "agentsec web: GUI at %s://%s/ (workspace %s, %s, %s, %d/%d tools, timeout %s)\n", scheme, bound.String(), srv.Workspace(), mode, authDesc, len(srv.Tools()), len(mcpserver.ToolNames()), timeout)
 		serveErr = <-errCh
 	case serveErr = <-errCh:
 	}
@@ -267,6 +315,7 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 func cmdWebHealthcheck(env cliEnv, args []string) int {
 	target := "http://127.0.0.1:8080/healthz"
 	timeout := 5 * time.Second
+	caFile := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name := a
@@ -275,7 +324,7 @@ func cmdWebHealthcheck(env cliEnv, args []string) int {
 		}
 		switch name {
 		case "-h", "--help":
-			fmt.Fprintln(env.stdout, "Usage: agentsec web healthcheck [--url URL] [--timeout DUR]")
+			fmt.Fprintln(env.stdout, "Usage: agentsec web healthcheck [--url URL] [--timeout DUR] [--ca FILE]")
 			return 0
 		case "--url":
 			val, ok := mcpFlagValue(args, &i, "--url")
@@ -296,14 +345,35 @@ func cmdWebHealthcheck(env cliEnv, args []string) int {
 				return 1
 			}
 			timeout = d
+		case "--ca":
+			val, ok := mcpFlagValue(args, &i, "--ca")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: web healthcheck: --ca requires a PEM certificate file")
+				return 1
+			}
+			caFile = val
 		default:
 			fmt.Fprintf(env.stderr, "agentsec: web healthcheck: unknown argument %q\n", a)
 			return 1
 		}
 	}
+	tlsConf := &tls.Config{MinVersion: tls.VersionTLS12}
+	if caFile != "" {
+		pemData, err := os.ReadFile(caFile)
+		if err != nil {
+			fmt.Fprintf(env.stderr, "agentsec: web healthcheck: read --ca: %v\n", err)
+			return 1
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemData) {
+			fmt.Fprintf(env.stderr, "agentsec: web healthcheck: --ca file %q contains no PEM certificates\n", caFile)
+			return 1
+		}
+		tlsConf.RootCAs = pool
+	}
 	client := &http.Client{
 		Timeout:   timeout,
-		Transport: &http.Transport{Proxy: nil},
+		Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsConf},
 	}
 	resp, err := client.Get(target)
 	if err != nil {

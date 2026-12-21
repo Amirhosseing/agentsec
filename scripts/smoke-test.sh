@@ -89,6 +89,22 @@ grep -q 'passed=8 failed=0 missing=0 total=8' doctor.txt || fail "doctor summary
 grep -q 'status: OK' doctor.txt || fail "doctor status"
 ok "doctor --require-all passed 8/8"
 
+step "unified offline scan (agentsec scan report + SARIF)"
+expect_exit 2 as scan . --format json --output scan-report.json --sarif-output scan.sarif >scan.out 2>scan.log
+grep -q '"schema": "agentsec.report/v1"' scan-report.json || fail "scan report schema missing"
+grep -q '"fail_on": "high"' scan-report.json || fail "scan report fail_on missing"
+grep -q '"name": "aig"' scan-report.json || fail "scan report missing aig scanner"
+grep -q '"tool": "preflight-detect"' scan-report.json || fail "scan report missing preflight-detect findings"
+grep -q '"rule_id": "PD-008"' scan-report.json || fail "scan report missing PD-008"
+grep -q '"rule_id": "AIG-001"' scan-report.json || fail "scan report missing AIG-001"
+grep -q '"version": "2.1.0"' scan.sarif || fail "scan SARIF version missing"
+grep -q '"ruleId": "preflight-detect:PD-008"' scan.sarif || fail "scan SARIF missing prefixed PD-008 rule"
+grep -q '"ruleId": "aig:AIG-001"' scan.sarif || fail "scan SARIF missing prefixed AIG-001 rule"
+grep -q '"level": "error"' scan.sarif || fail "scan SARIF missing error level"
+grep -q 'report written to scan-report.json' scan.out || fail "scan output summary missing"
+grep -q 'SARIF written to scan.sarif' scan.log || fail "scan SARIF note missing"
+ok "agentsec scan: unified agent-preflight/preflight/trustgate/preflight-detect/aig report + SARIF written, exit 2"
+
 step "mcpmap offline plan (zero target requests)"
 as mcpmap plan --scope mcpmap/scope.yaml --passive-fixture mcpmap/passive-fixture.json \
   --now "$NOW" --save-inventory mcpmap-inventory.json --out text >mcpmap-plan.txt

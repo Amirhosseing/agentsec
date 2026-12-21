@@ -318,3 +318,16 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
   .hero { padding: 16px; }
   .grid.actions { grid-template-columns: 1fr; }
 }
+
+/* Preview panel and job history (v0.6.0) */
+.preview-panel { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.preview-panel.hidden { display: none; }
+.preview-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.preview-head .btn { margin-left: auto; }
+.preview-head .muted { font-size: 0.8rem; }
+.preview-text { max-height: 280px; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.82rem; }
+.job-history { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.job-history.hidden { display: none; }
+.job-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.job-chip { font-size: 0.78rem; }
+.job-chip.active { border-color: var(--accent); color: var(--accent); }

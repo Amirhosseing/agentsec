@@ -1,0 +1,91 @@
+name: "AgentSec Scan"
+description: >-
+  Run the unified offline AgentSec scan (agent-preflight, preflight, trustgate,
+  preflight-detect and aig analyze) over a repository and upload a merged
+  SARIF 2.1.0 report to GitHub code scanning. No network access is used by the
+  scanners; the action downloads the pinned AgentSec release bundle once
+  (verified against checksums.txt) unless bundle-dir is provided.
+author: "Amirhosseing"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Directory to scan, relative to the workspace (repository root)."
+    required: false
+    default: "."
+  version:
+    description: "AgentSec release version whose bundle is downloaded (e.g. 0.6.0). Ignored when bundle-dir is set."
+    required: false
+    default: "0.6.0"
+  bundle-dir:
+    description: "Path to an already extracted AgentSec bundle directory (skips download; useful for air-gapped or testing setups)."
+    required: false
+    default: ""
+  fail-on:
+    description: "Severity threshold that fails the step (critical, high, medium, low, info or none). SARIF is uploaded even when the scan fails."
+    required: false
+    default: "high"
+  tools:
+    description: "Optional comma-separated subset of scanners (agent-preflight, preflight, trustgate, preflight-detect, aig)."
+    required: false
+    default: ""
+  sarif-file:
+    description: "Path for the merged SARIF 2.1.0 report, relative to the workspace."
+    required: false
+    default: "agentsec.sarif"
+  report-file:
+    description: "Path for the JSON agentsec.report/v1 report, relative to the workspace."
+    required: false
+    default: "agentsec-report.json"
+  upload-sarif:
+    description: "Upload the SARIF report with github/codeql-action/upload-sarif (requires security-events: write)."
+    required: false
+    default: "true"
+  fail-on-scan-error:
+    description: "Fail the step when findings reach fail-on (exit code 2) or a scanner errors (exit code 1)."
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: "agentsec scan exit code: 0 clean, 2 findings at/above fail-on, 1 scanner or setup error."
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif-file:
+    description: "Path of the merged SARIF report, relative to the workspace."
+    value: ${{ steps.scan.outputs.sarif-file }}
+  report-file:
+    description: "Path of the JSON report, relative to the workspace."
+    value: ${{ steps.scan.outputs.report-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run AgentSec scan
+      id: scan
+      continue-on-error: true
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BUNDLE_DIR: ${{ inputs.bundle-dir }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_TOOLS: ${{ inputs.tools }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_REPORT_FILE: ${{ inputs.report-file }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action/scan.mjs"
+
+    - name: Upload SARIF to GitHub code scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
+      uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: agentsec
+
+    - name: Fail on AgentSec findings or errors
+      if: ${{ always() && inputs.fail-on-scan-error == 'true' && steps.scan.outputs.exit-code != '0' }}
+      shell: bash
+      run: |
+        echo "AgentSec scan finished with exit code ${{ steps.scan.outputs.exit-code }} (0 clean, 2 findings at/above fail-on, 1 scanner error)." >&2
+        exit 1

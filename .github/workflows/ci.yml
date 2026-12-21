@@ -47,11 +47,17 @@ jobs:
         run: '"$(go env GOPATH)/bin/staticcheck" ./...'
       - name: govulncheck
         run: '"$(go env GOPATH)/bin/govulncheck" ./...'
-      - name: Syntax-check embedded web UI and Python scripts
+      - name: Syntax-check embedded web UI, action script and Python scripts
         run: |
           node --check internal/webui/static/app.js
-          python3 -m py_compile scripts/mcp-smoke-test.py scripts/make-sbom.py
+          node --check scripts/action/scan.mjs
+          python3 -m py_compile scripts/mcp-smoke-test.py scripts/mcp-sdk-test.py scripts/make-sbom.py
           rm -rf scripts/__pycache__
+      - name: Bounded fuzz runs (JSON-RPC, path confinement, resource URIs)
+        run: |
+          go test -run='^$' -fuzz=FuzzJSONRPCHandle -fuzztime=10s ./internal/mcpserver
+          go test -run='^$' -fuzz=FuzzCleanRel -fuzztime=10s ./internal/mcpserver
+          go test -run='^$' -fuzz=FuzzParseWorkspaceResourceURI -fuzztime=10s ./internal/mcpserver
 
   bundle-demo:
     name: bundle demo (${{ matrix.os }})
@@ -78,7 +84,7 @@ jobs:
           OS="$(go env GOOS)"
           ARCH="$(go env GOARCH)"
           export OS ARCH
-          export VERSION="0.3.0" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
+          export VERSION="0.6.0" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
           bash scripts/build-release.sh
           bash scripts/bundle-tools.sh --os "$OS" --arch "$ARCH" --bundle-dir dist/bundle
           EXT=""
@@ -104,8 +110,34 @@ jobs:
           grep -q "status: OK" doctor.txt
       - name: Offline end-to-end smoke test (8 tools, 3 recipes, synthetic fixtures)
         run: bash scripts/smoke-test.sh dist/bundle
-      - name: MCP server smoke test (stdio + Streamable HTTP, 24 checks)
+      - name: MCP server smoke test (stdio + Streamable HTTP, 31 checks)
         run: python scripts/mcp-smoke-test.py dist/bundle
+      - name: Official Python MCP SDK conformance test (2.4.0)
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install --disable-pip-version-check --quiet mcp==2.4.0
+          python scripts/mcp-sdk-test.py dist/bundle
+      - name: GitHub Action smoke test (local bundle, SARIF + report outputs)
+        if: runner.os == 'Linux'
+        uses: ./
+        with:
+          bundle-dir: dist/bundle
+          path: examples/fixtures
+          fail-on: none
+          sarif-file: action-agentsec.sarif
+          report-file: action-agentsec-report.json
+          upload-sarif: "false"
+      - name: Verify GitHub Action outputs
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          test -s action-agentsec.sarif
+          test -s action-agentsec-report.json
+          grep -q '"version": "2.1.0"' action-agentsec.sarif
+          grep -q '"ruleId": "preflight-detect:PD-008"' action-agentsec.sarif
+          grep -q '"schema": "agentsec.report/v1"' action-agentsec-report.json
+          grep -q '"rule_id": "AIG-001"' action-agentsec-report.json
+          echo "GitHub Action produced SARIF + JSON reports from examples/fixtures"
       - name: Quickstart from the assembled bundle + SBOM sanity check
         run: |
           set -euo pipefail

@@ -12,7 +12,7 @@ Run AgentSec on the Docker host and register the bridge URL for the group. NanoC
 #    except the Docker bridge / host.
 export AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)"
 # The token is read from AGENTSEC_MCP_TOKEN (or --token-file FILE), never from argv.
-# Add --read-only to expose only the ten read-only tools to the container.
+# Add --read-only to expose only the eleven read-only tools to the container.
 /opt/agentsec/agentsec mcp serve --http 0.0.0.0:8765 \
   --workspace /home/me/nanoclaw/groups/<group-folder>
 

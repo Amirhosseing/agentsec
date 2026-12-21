@@ -13,6 +13,49 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Shell completion (`agentsec completions bash|zsh|fish|powershell`).
 - Windows arm64 bundle when all tools publish that asset.
 
+## [0.6.0] - 2026-12-21
+
+Unified offline `agentsec scan` with SARIF 2.1.0 and a GitHub Action, remote-ready hardening (TLS, named viewer/operator role tokens, audit attribution, Prometheus metrics), and MCP/Web GUI depth (progress notifications, resources, prompts, resumable SSE jobs, file preview, fuzzing and official SDK conformance in CI).
+
+### Added
+
+- **`agentsec scan` — one offline assessment across the stack:**
+  - Runs every applicable read-only scanner over a directory — `agent-preflight` (agent/MCP configs), `preflight` (self-hosted stack configs, auto adapters), `trustgate` (`.github/workflows` + Terraform/CloudFormation IAM; `--repo` auto-derives from `.git/config` origin, optional `--trustgate-context`), `preflight-detect` (auto-discovered `.jsonl/.ndjson/.json/.log` traces) and `aig` (auto-discovered `agent-identity-graph/v1` snapshot JSON) — with per-scanner timeouts.
+  - Normalises findings into `{tool, rule_id, title, severity, message, file, line?, suggestion?}` with unified severities (`error→high`, `warning→medium`, `note→low`) and workspace-relative POSIX paths, and aggregates an `agentsec.report/v1` report (`schema, version, generated_at, root, fail_on, summary{tools_run, tools_no_targets, tools_missing, tools_error, findings, critical..info, max_severity, fail_on, exit_code}, tools[{name, status, exit_code, findings, targets, duration_ms, message}], findings[]`).
+  - Renders text, JSON or **SARIF 2.1.0** (single `AgentSec` driver run, rules deduplicated as `<tool>:<rule_id>`, levels `error`/`warning`/`note`, file/line locations, severity properties).
+  - Flags: `[path] --format text|json|sarif --output FILE --sarif-output FILE --fail-on critical|high|medium|low|info|none --tools A,B --repo OWNER/REPO --trustgate-context FILE --timeout DUR --bin-dir DIR`. Exit `0` clean/below threshold/`none`, `2` findings at or above `--fail-on` (default `high`), `1` scanner or setup error.
+  - Added `internal/scan` (engine, severity mapping, repo detection, AIG snapshot discovery, text/JSON/SARIF renderers) with unit tests using fake scanners, and demo artifacts under `examples/fixtures/scan/` (`agent-trace.jsonl`, `identity-snapshot.json`).
+- **MCP tool `agentsec_scan`** (13 tools total: **11 read-only + 2 writing**): `path`, `fail_on`, `format` (`json`/`text`/`sarif`), optional `tools`, `repo`, `context`; JSON report parsed into `structuredContent.report`, exit `2` as a successful findings result, scanner `[scan]` progress lines streamed via `notifications/progress` and web jobs.
+- **GitHub Action** (`action.yml` + `scripts/action/scan.mjs`, composite, zero npm deps): downloads the pinned release bundle for the runner (checks `checksums.txt` SHA-256, caches in `RUNNER_TOOL_CACHE`), or uses `bundle-dir`; runs `agentsec scan` with JSON + SARIF outputs; appends a findings table to `GITHUB_STEP_SUMMARY`; uploads SARIF with `github/codeql-action/upload-sarif` even when findings fail the scan step; exposes `exit-code`, `sarif-file`, `report-file` outputs. Inputs: `path`, `version`, `bundle-dir`, `fail-on`, `tools`, `sarif-file`, `report-file`, `upload-sarif`, `fail-on-scan-error`.
+- **Remote-ready hardening (`agentsec web` and `agentsec mcp serve --http`):**
+  - **TLS:** `--tls-cert FILE --tls-key FILE` serve HTTPS (TLS 1.2+, both required, certificate/key loaded at startup); the web GUI sends `Strict-Transport-Security: max-age=31536000` over TLS; `agentsec web healthcheck --ca FILE` verifies private/self-signed certificates. `mcpserver.LoadTLSConfig` validates the pair.
+  - **Named role tokens:** `--tokens-file FILE` JSON `{"tokens":[{"name","role":"viewer"|"operator","token"|"sha256"}]}` (unique names, exactly one secret per entry, plaintext hashed in memory, constant-time comparison over all entries). Viewers only see and call the 11 read-only tools and get `403` for uploads and job cancellation; operators keep full access (subject to `--read-only`/`--tools`). Mutually exclusive with `--token`, `--token-file` and the env token.
+  - **Audit attribution:** `--audit-log` entries now include `actor` (token name, `default` for a single token, `anonymous` without auth), `role` and `remote_ip` alongside tool/args/exit/error/duration; tokens and headers are never logged.
+  - **Prometheus metrics:** `GET /metrics` on the web server (auth required, never rate-limited) exports `agentsec_build_info`, `agentsec_tool_calls_total{tool,status}`, `agentsec_tool_duration_seconds` histogram (`_bucket/_sum/_count`), `agentsec_rate_limited_total`, `agentsec_jobs_active` and `agentsec_jobs_started_total`, keyed only by tool name/status.
+- **MCP protocol depth:**
+  - **Progress notifications:** `tools/call` with `params._meta.progressToken` streams `notifications/progress` (`progressToken` echoed, increasing `progress`, `message` = tool/recipe/scan output line) over stdio (JSON-RPC lines before the final response) and Streamable HTTP (when `Accept` includes `text/event-stream`, the POST response is an SSE stream of notification messages followed by the final response; otherwise plain JSON). New `Server.HandleStream(ctx, msg, notify)`.
+  - **Resources:** `initialize` advertises `resources`; `resources/list` exposes workspace files as `agentsec://workspace/<path>` (regular files only, no symlinks/VCS dirs, 200-entry cap); `resources/read` returns bounded text (≤ 64 KiB, binary rejected, traversal/escape rejected) through the shared `PreviewFile` helper.
+  - **Prompts:** `initialize` advertises `prompts`; `prompts/list` + `prompts/get` for `scan-workspace`, `validate-preflight`, `catalog-merge` and `incident` with required-argument validation and rendered MCP tool instructions.
+- **Web GUI v3 (`agentsec web`):**
+  - **File preview:** `GET /api/preview?path=FILE` returns `{path, size, truncated, binary, text?}` (≤ 64 KiB; NUL/invalid UTF-8 flagged binary without text; dirs/missing/traversal rejected) and the workspace browser adds a **Preview** panel (text only, never HTML). Symlinks are still never followed.
+  - **Resumable SSE + job history:** every job SSE frame now carries `id:` (progress line numbers, `result`, `done`); `Last-Event-ID` resumes exactly after the last received frame (numeric line id, `result` or `done`). The GUI tracks the last event id, reconnects up to 6 times with backoff when the stream drops, shows `reconnecting (n)…`, and avoids duplicate lines. `GET /api/jobs` lists retained jobs and `GET /api/jobs/<id>` returns a snapshot (`status, progress[], result`); a **Recent jobs** strip re-opens finished results or attaches to running jobs after a reload.
+  - **Role-aware UI:** `/api/tools` includes `actor` and `role`; the top bar shows `role · actor`, viewers get a `viewer · read-only` badge and cannot upload.
+  - **Scan action:** the `agentsec_scan` form runs the unified scan over the workspace with JSON report/download.
+- **Tests, fuzzing and CI:**
+  - `internal/scan`: 5 tests covering aggregation/normalisation, argument construction, targets, fail-on thresholds, tool subsets, no-targets/missing/error handling, repo detection, snapshot discovery, SARIF dedupe/locations and text output.
+  - `internal/mcpserver`: new tests for tokens-file validation + viewer/operator enforcement, `agentsec_scan` (JSON/text/SARIF, args, errors, missing scanners), progress notifications (HandleStream, SSE-over-HTTP, stdio) and role attribution over HTTP, resources/prompts/preview bounds, metrics counters, TLS config validation; fuzz targets `FuzzJSONRPCHandle`, `FuzzCleanRel`, `FuzzParseWorkspaceResourceURI`. Fuzzing found and fixed `cleanRel` normalization edge cases (iterated trim+Clean to a fixed point, reject exposed leading `/`); regression corpus saved under `internal/mcpserver/testdata/fuzz/`.
+  - `internal/webui`: tests for SSE resume (`Last-Event-ID` line/result/done), live streams, job list/snapshot, preview (truncation, binary, traversal), viewer/operator role enforcement on every endpoint, metrics output, rate-limit counter, TLS serving with HSTS and plain-HTTP rejection.
+  - `cmd/agentsec`: `scan` CLI tests (JSON/text/SARIF, outputs, fail-on, tool subset, scanner error, all flag errors), TLS/tokens flag validation, `healthcheck --ca` against TLS, `resolveAuth` env conflicts.
+  - `scripts/mcp-smoke-test.py` extended 26 → **31 checks** (agentsec_scan, resources, prompts, stdio + HTTP SSE progress; `--read-only` lists 11); new `scripts/mcp-sdk-test.py` runs **14 SDK checks** with the official Python MCP SDK 2.4.0 over stdio and Streamable HTTP role tokens (now in CI); `scripts/smoke-test.sh` extended 14 → **15 checks** (unified scan report + SARIF).
+  - CI `lint` runs `node --check` on the UI and Action scripts, `py_compile` on all Python scripts, and 10s bounded fuzz runs; `bundle-demo` Linux leg runs the SDK conformance test and a local-bundle GitHub Action smoke test; `docker` workflow runs a second container with TLS + viewer/operator tokens (HTTP rejected on TLS port, viewer 11 tools + upload 403, operator 13 tools, `healthcheck --ca`).
+- **Docs:** README (`agentsec scan`, GitHub Action, TLS/roles/metrics, new MCP features, updated counts/checks), rewritten `docs/web.md` (role tokens, TLS, `/metrics`, preview, SSE resume, jobs API, limits), refreshed `docs/web-ui.png`, updated `SECURITY.md`/`CONTRIBUTING.md`/integration guides and architecture version pill.
+
+### Changed
+
+- Version bumped to **0.6.0**; Dockerfile default `VERSION`, `compose.yaml` and docs use `ghcr.io/amirhosseing/agentsec:0.6.0`.
+- `mcpserver.Server` exposes `HandleStream`, `WithPrincipal`/`PrincipalFrom`, `WithRemoteAddr`, `WithNotifier`, `ToolDefsFor`/`ToolsFor`, `IsReadOnlyTool`, `PreviewFile`, `ListWorkspaceFiles`, `NewSingleToken`, `LoadTokensFile`, `MetricsText`, `LoadTLSConfig`, `HTTPHandlerAuth`/`ServeHTTPWithOptions`; `webui` adds `HandlerAuth`/`ServeWithOptions`.
+- `cleanRel` now reaches a fixed point under trim+Clean (fuzz-discovered edge cases with trailing spaces/separators).
+
 ## [0.5.0] - 2026-12-20
 
 Web GUI v2 (live streamed progress, run cancellation, workspace browser/upload, report downloads), three new read-only MCP tools (12 tools total), optional audit logging and rate limiting, and concurrent read-only execution.
@@ -175,7 +218,8 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.3.0

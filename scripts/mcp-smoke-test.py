@@ -29,6 +29,7 @@ DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 EXPECTED_TOOLS = {
     "agentsec_tools",
     "agentsec_doctor",
+    "agentsec_scan",
     "agentsec_validate_preflight",
     "agentsec_trustgate_scan",
     "agentsec_preflight_detect_scan",
@@ -142,6 +143,29 @@ class StdioClient:
     def call(self, name, arguments=None):
         return self.request("tools/call", {"name": name, "arguments": arguments or {}})
 
+    def request_with_notifications(self, method, params=None, timeout=240):
+        self._next_id += 1
+        req_id = self._next_id
+        payload = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            payload["params"] = params
+        self._send(payload)
+        notes = []
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                msg = self.messages.get(timeout=max(0.1, deadline - time.time()))
+            except queue.Empty:
+                break
+            if "__invalid__" in msg:
+                fail("stdio server wrote non-JSON: %r" % msg["__invalid__"])
+            if msg.get("id") == req_id:
+                if "error" in msg:
+                    fail("JSON-RPC error for %s: %s" % (method, msg["error"]))
+                return msg.get("result"), notes
+            notes.append(msg)
+        fail("timed out waiting for stdio response to %s; stderr=%s" % (method, self.stderr_lines[-10:]))
+
     def close(self):
         try:
             self.proc.stdin.close()
@@ -212,7 +236,7 @@ def test_stdio(as_binary, work):
             fail("%s annotations = %s" % (name, ann))
         if not tool.get("title") or (tool.get("outputSchema") or {}).get("type") != "object":
             fail("%s missing title or outputSchema" % name)
-    ok("tool annotations: 10 read-only + 2 writing, none destructive/open-world; outputSchema on all")
+    ok("tool annotations: 11 read-only + 2 writing, none destructive/open-world; outputSchema on all")
 
     report = check_common_result(client.call("agentsec_tools"))
     ok("agentsec_tools: %d/%d found (all bundled)" % (report["found"], report["total"]))
@@ -289,6 +313,70 @@ def test_stdio(as_binary, work):
         fail("catalog diff result: " + json.dumps(diff)[:700])
     ok("agentsec_catalog_list + agentsec_catalog_diff: catalog queried and compared, JSON reports parsed")
 
+    # --- unified scan (agent-preflight + trustgate + preflight-detect) ---
+    scan_result = client.call("agentsec_scan", {
+        "path": ".",
+        "tools": ["agent-preflight", "trustgate", "preflight-detect"],
+        "repo": "acme/payments",
+        "context": "trustgate/context.json",
+        "fail_on": "high",
+    })
+    scan_sc = check_structured(scan_result, 2)
+    scan_report = scan_sc["report"]
+    if scan_result.get("isError") or scan_report.get("schema") != "agentsec.report/v1":
+        fail("scan report: " + json.dumps(scan_result)[:700])
+    scan_summary = scan_report["summary"]
+    scan_tools = {t["name"]: t for t in scan_report["tools"]}
+    if (set(scan_tools) != {"agent-preflight", "trustgate", "preflight-detect"}
+            or any(t["status"] != "ran" for t in scan_tools.values())
+            or scan_summary.get("findings", 0) < 10
+            or scan_summary.get("critical", 0) < 9
+            or scan_summary.get("exit_code") != 2
+            or scan_summary.get("max_severity") != "critical"):
+        fail("scan summary/tools: " + json.dumps(scan_summary) + " " + json.dumps(scan_report["tools"]))
+    rule_tools = {(f["tool"], f["rule_id"]) for f in scan_report["findings"]}
+    for want in [("trustgate", "TG-010"), ("preflight-detect", "PD-008"), ("agent-preflight", "mcp/plaintext-secret")]:
+        if want not in rule_tools:
+            fail("scan findings missing %s: %s" % (want, sorted(rule_tools)))
+    ok("agentsec_scan: 3 scanners merged, %d findings (%d critical), exit_code=2, report parsed" % (scan_summary["findings"], scan_summary["critical"]))
+
+    # --- MCP resources and prompts ---
+    res_list = client.request("resources/list")
+    resources = {r["uri"]: r for r in res_list.get("resources", [])}
+    if "agentsec://workspace/keycloak/keycloak.env" not in resources or not all(u.startswith("agentsec://workspace/") for u in resources):
+        fail("resources/list: " + json.dumps(res_list)[:600])
+    res_read = client.request("resources/read", {"uri": "agentsec://workspace/keycloak/keycloak.env"})
+    contents = res_read.get("contents", [{}])[0]
+    if "KC_BOOTSTRAP_ADMIN_PASSWORD" not in contents.get("text", "") or contents.get("mimeType") != "text/plain":
+        fail("resources/read: " + json.dumps(res_read)[:500])
+    ok("MCP resources: %d files listed; resources/read returned keycloak.env text (bounded preview)" % len(resources))
+
+    prompt_list = client.request("prompts/list")
+    pnames = {p["name"] for p in prompt_list.get("prompts", [])}
+    if pnames != {"scan-workspace", "validate-preflight", "catalog-merge", "incident"}:
+        fail("prompts/list: " + json.dumps(prompt_list)[:500])
+    prompt = client.request("prompts/get", {"name": "validate-preflight", "arguments": {"path": "agent-preflight/clean"}})
+    ptext = prompt.get("messages", [{}])[0].get("content", {}).get("text", "")
+    if "agentsec_validate_preflight" not in ptext or "agent-preflight/clean" not in ptext:
+        fail("prompts/get: " + json.dumps(prompt)[:500])
+    ok("MCP prompts: 4 prompts listed; prompts/get rendered validate-preflight instructions")
+
+    # --- MCP progress notifications over stdio ---
+    prog_result, notifications = client.request_with_notifications("tools/call", {
+        "name": "agentsec_scan",
+        "arguments": {"path": ".", "tools": ["agent-preflight"]},
+        "_meta": {"progressToken": "smoke-1"},
+    })
+    prog_sc = check_structured(prog_result, 2)
+    if not notifications or any(n.get("method") != "notifications/progress" or n.get("params", {}).get("progressToken") != "smoke-1" for n in notifications):
+        fail("stdio progress notifications: " + json.dumps(notifications)[:600])
+    progress_values = [n["params"]["progress"] for n in notifications]
+    if progress_values != sorted(progress_values) or len(set(progress_values)) != len(progress_values):
+        fail("progress values not strictly increasing: " + json.dumps(progress_values))
+    if not any("[scan] agent-preflight" in n["params"].get("message", "") for n in notifications):
+        fail("progress messages missing scan line: " + json.dumps(notifications)[:600])
+    ok("stdio progress: %d notifications/progress for progressToken=smoke-1, final exit_code=2" % len(notifications))
+
     text = parse_tool_json(client.call("agentsec_run_incident", {"case": "case-demo", "out_dir": "incident-out"}))
     if "OK: 10/10 artifacts verified" not in text or "[agentsec exit code: 0]" not in text:
         fail("run_incident output: " + text)
@@ -303,7 +391,7 @@ def test_stdio(as_binary, work):
         fail("stdio server exited with %s; stderr=%s" % (code, client.stderr_lines[-10:]))
     ok("stdio server exited cleanly when stdin closed")
 
-    # Read-only mode exposes 10 tools and rejects the two writing tools with JSON-RPC -32602.
+    # Read-only mode exposes 11 tools and rejects the two writing tools with JSON-RPC -32602.
     ro = StdioClient([as_binary, "mcp", "serve", "--read-only", "--workspace", work], cwd=work)
     ro.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "agentsec-mcp-smoke", "version": "1.0"}})
     ro.notify("notifications/initialized")
@@ -316,7 +404,7 @@ def test_stdio(as_binary, work):
         fail("read-only write call was not rejected: " + json.dumps(denied))
     if ro.close() != 0:
         fail("read-only stdio server did not exit cleanly")
-    ok("--read-only: 10 tools listed; agentsec_run_catalog rejected with -32602 'tool not enabled'")
+    ok("--read-only: 11 tools listed; agentsec_run_catalog rejected with -32602 'tool not enabled'")
 
 
 def http_post(url, payload, token=None, origin=None, content_type="application/json"):
@@ -332,6 +420,17 @@ def http_post(url, payload, token=None, origin=None, content_type="application/j
             return resp.status, resp.read().decode("utf-8"), dict(resp.headers)
     except urllib.error.HTTPError as err:
         return err.code, err.read().decode("utf-8", "replace"), dict(err.headers)
+
+
+def http_post_sse(url, payload, token=None):
+    data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json, text/event-stream")
+    if token is not None:
+        req.add_header("Authorization", "Bearer " + token)
+    with DIRECT_OPENER.open(req, timeout=240) as resp:
+        return resp.status, resp.headers.get("Content-Type", ""), resp.read().decode("utf-8")
 
 
 def http_raw(url, method, token=None):
@@ -443,6 +542,36 @@ def test_http(as_binary, work):
         if status != 204:
             fail("HTTP DELETE returned %d, want 204" % status)
         ok("HTTP GET -> 405 (no SSE stream); DELETE -> 204")
+
+        # MCP progress over Streamable HTTP: Accept: text/event-stream returns
+        # an SSE stream of notifications/progress followed by the final response.
+        status, ctype, sse = http_post_sse(url, {
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": {
+                "name": "agentsec_scan",
+                "arguments": {"path": ".", "tools": ["agent-preflight"]},
+                "_meta": {"progressToken": "http-1"},
+            },
+        }, token=token)
+        if status != 200 or not ctype.startswith("text/event-stream"):
+            fail("HTTP progress SSE status/content-type: %d %s" % (status, ctype))
+        messages = []
+        for block in sse.split("\n\n"):
+            block = block.strip()
+            if not block:
+                continue
+            if not block.startswith("event: message\ndata: "):
+                fail("unexpected SSE block: %r" % block[:200])
+            messages.append(json.loads(block[len("event: message\ndata: "):]))
+        if len(messages) < 2 or messages[-1].get("id") != 6:
+            fail("HTTP SSE messages: " + json.dumps(messages)[:600])
+        notes = messages[:-1]
+        if any(m.get("method") != "notifications/progress" or m.get("params", {}).get("progressToken") != "http-1" for m in notes):
+            fail("HTTP SSE notifications: " + json.dumps(notes)[:600])
+        sse_report = messages[-1]["result"]["structuredContent"]["report"]
+        if sse_report.get("schema") != "agentsec.report/v1" or messages[-1]["result"]["structuredContent"]["exit_code"] != 2:
+            fail("HTTP SSE final result: " + json.dumps(messages[-1])[:600])
+        ok("HTTP progress SSE: %d notifications/progress then final JSON-RPC result" % len(notes))
     finally:
         proc.terminate()
         try:

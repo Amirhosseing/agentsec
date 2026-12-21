@@ -29,6 +29,7 @@
       </div>
       <div class="topbar-meta">
         <span class="pill" id="mode-pill">...</span>
+        <span class="pill hidden" id="role-pill"></span>
         <span class="pill" id="tools-pill">...</span>
         <button id="signout" class="btn ghost hidden" type="button">Forget token</button>
       </div>
@@ -38,7 +39,7 @@
       <section class="hero card">
         <div>
           <h1>Agent Security Stack</h1>
-          <p class="muted">Offline security checks for AI agents, MCP servers and CI-to-cloud identity — through the same twelve allowlisted tools exposed over MCP. Every path is relative to the workspace.</p>
+          <p class="muted">Offline security checks for AI agents, MCP servers and CI-to-cloud identity — through the same thirteen allowlisted tools exposed over MCP, including the unified AgentSec scan with SARIF export. Every path is relative to the workspace.</p>
         </div>
         <div class="workspace">
           <span class="label">Workspace</span>
@@ -66,6 +67,14 @@
           </div>
           <p id="upload-status" class="muted browser-status"></p>
           <div id="browser-list" class="browser-list"></div>
+          <div id="preview-panel" class="preview-panel hidden">
+            <div class="preview-head">
+              <code id="preview-path" class="browser-path"></code>
+              <span id="preview-meta" class="muted"></span>
+              <button id="preview-close" class="btn small ghost" type="button">Close preview</button>
+            </div>
+            <pre id="preview-text" class="output preview-text"></pre>
+          </div>
         </div>
       </section>
 
@@ -87,6 +96,10 @@
             <summary>Structured report (JSON)</summary>
             <pre id="result-report" class="output"></pre>
           </details>
+        </div>
+        <div id="job-history" class="job-history hidden">
+          <span class="label">Recent jobs</span>
+          <div id="job-history-list" class="job-chips"></div>
         </div>
       </section>
 

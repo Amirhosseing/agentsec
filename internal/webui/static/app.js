@@ -3,23 +3,29 @@
 (function () {
   const TOKEN_KEY = "agentsec.web.token";
   const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+  const MAX_RECONNECTS = 6;
   const state = {
     token: "",
     version: "",
     workspace: "",
     readOnly: false,
+    role: "operator",
+    actor: "anonymous",
     defs: [],
     lastOutput: "",
     lastReport: null,
     lastTool: "agentsec",
     currentJobId: null,
     currentAbort: null,
+    lastEventId: "",
     progressLines: 0,
     browserOpen: false,
     browserPath: ".",
+    jobHistory: [],
   };
 
   const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   function loadStoredToken() {
     try {
@@ -152,6 +158,10 @@
     $("signout").classList.toggle("hidden", !state.token);
   }
 
+  function canWrite() {
+    return !state.readOnly && state.role === "operator";
+  }
+
   function textOf(result) {
     const content = result && Array.isArray(result.content) ? result.content : [];
     const part = content.find((c) => c && c.type === "text");
@@ -227,6 +237,7 @@
     }
     setResultButtons("done");
     $("result-section").scrollIntoView({ behavior: "smooth", block: "start" });
+    refreshHistory();
   }
 
   function showResultError(title, message) {
@@ -238,6 +249,7 @@
     state.lastReport = null;
     state.lastTool = toolName || "agentsec";
     state.progressLines = 0;
+    state.lastEventId = "";
     $("result-section").classList.remove("hidden");
     $("result-title").textContent = title;
     const badge = $("result-badge");
@@ -259,74 +271,124 @@
     out.scrollTop = out.scrollHeight;
   }
 
+  function markReconnecting(jobId, attempt) {
+    if (state.currentJobId !== jobId) return;
+    const badge = $("result-badge");
+    badge.className = "pill warn";
+    badge.textContent = "reconnecting (" + attempt + ")…";
+  }
+
+  function markStreamAlive(jobId) {
+    if (state.currentJobId !== jobId) return;
+    const badge = $("result-badge");
+    if (badge.textContent.startsWith("reconnecting")) {
+      badge.className = "pill running";
+      badge.textContent = "running…";
+    }
+  }
+
   // Stream Server-Sent Events from /api/jobs/<id>/events using fetch so the
-  // bearer token can be sent in the Authorization header.
+  // bearer token can be sent in the Authorization header (EventSource cannot).
+  // The last SSE id is tracked and sent back as Last-Event-ID after a dropped
+  // connection so the server resumes exactly where the stream stopped.
   async function streamJob(jobId, onLine) {
     const controller = new AbortController();
     state.currentAbort = controller;
-    let resp;
-    try {
-      resp = await fetch("/api/jobs/" + encodeURIComponent(jobId) + "/events", {
-        headers: authHeaders(),
-        signal: controller.signal,
-      });
-    } catch (err) {
-      if (controller.signal.aborted) return null;
-      throw err;
-    }
-    if (resp.status === 401) {
-      const e = new Error("unauthorized");
-      e.unauthorized = true;
-      throw e;
-    }
-    if (!resp.ok || !resp.body) {
-      throw new Error("event stream failed with HTTP " + resp.status);
-    }
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
+    state.lastEventId = "";
     let result = null;
-    try {
-      for (;;) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        buffer += decoder.decode(chunk.value, { stream: true });
-        let idx;
-        while ((idx = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          let event = "message";
-          let data = "";
-          for (const rawLine of frame.split("\n")) {
-            if (rawLine.startsWith("event:")) event = rawLine.slice(6).trim();
-            else if (rawLine.startsWith("data:")) data += rawLine.slice(5).trim();
-          }
-          if (!data) continue;
-          let parsed;
-          try {
-            parsed = JSON.parse(data);
-          } catch (err) {
-            continue;
-          }
-          if (event === "progress" && typeof parsed === "string") {
-            onLine(parsed);
-          } else if (event === "result") {
-            result = parsed;
-          } else if (event === "done") {
-            try {
-              await reader.cancel();
-            } catch (err) {
-              /* ignore */
+    let attempts = 0;
+    for (;;) {
+      const headers = authHeaders();
+      if (state.lastEventId) headers["Last-Event-ID"] = state.lastEventId;
+      let resp;
+      try {
+        resp = await fetch("/api/jobs/" + encodeURIComponent(jobId) + "/events", {
+          headers,
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (controller.signal.aborted) return null;
+        attempts += 1;
+        if (attempts > MAX_RECONNECTS) throw err;
+        markReconnecting(jobId, attempts);
+        await sleep(Math.min(1000 * attempts, 5000));
+        continue;
+      }
+      if (resp.status === 401) {
+        const e = new Error("unauthorized");
+        e.unauthorized = true;
+        throw e;
+      }
+      if (resp.status === 404) {
+        const e = new Error("job is no longer available on the server");
+        e.gone = true;
+        throw e;
+      }
+      if (!resp.ok || !resp.body) {
+        attempts += 1;
+        if (attempts > MAX_RECONNECTS) throw new Error("event stream failed with HTTP " + resp.status);
+        markReconnecting(jobId, attempts);
+        await sleep(Math.min(1000 * attempts, 5000));
+        continue;
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let done = false;
+      try {
+        while (!done) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          let idx;
+          while ((idx = buffer.indexOf("\n\n")) >= 0) {
+            const frame = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            let event = "message";
+            let data = "";
+            let frameId = "";
+            for (const rawLine of frame.split("\n")) {
+              if (rawLine.startsWith("id:")) frameId = rawLine.slice(3).trim();
+              else if (rawLine.startsWith("event:")) event = rawLine.slice(6).trim();
+              else if (rawLine.startsWith("data:")) data += rawLine.slice(5).trim();
             }
-            return result;
+            if (!data) continue;
+            let parsed;
+            try {
+              parsed = JSON.parse(data);
+            } catch (err) {
+              continue;
+            }
+            markStreamAlive(jobId);
+            if (event === "progress" && typeof parsed === "string") {
+              onLine(parsed);
+            } else if (event === "result") {
+              result = parsed;
+            }
+            if (frameId) state.lastEventId = frameId;
+            if (event === "done") {
+              done = true;
+              attempts = 0;
+              try {
+                await reader.cancel();
+              } catch (err) {
+                /* ignore */
+              }
+              return result;
+            }
           }
         }
+      } catch (err) {
+        if (controller.signal.aborted) return null;
       }
-    } catch (err) {
+      if (done) return result;
       if (controller.signal.aborted) return null;
-      throw err;
+      // The connection ended before "done": resume from the last event id.
+      attempts += 1;
+      if (attempts > MAX_RECONNECTS) throw new Error("event stream ended unexpectedly");
+      markReconnecting(jobId, attempts);
+      await sleep(Math.min(1000 * attempts, 5000));
     }
-    return result;
   }
 
   async function runTool(name, title, args) {
@@ -362,6 +424,7 @@
     state.currentJobId = job.id;
     $("cancel-run").classList.remove("hidden");
     $("cancel-run").disabled = false;
+    refreshHistory();
     let result = null;
     try {
       result = await streamJob(job.id, appendProgressLine);
@@ -370,7 +433,7 @@
         showAuth("That token was rejected. Enter a valid token to continue.");
         return null;
       }
-      showResultError(title, "Progress stream failed: " + (err.message || String(err)));
+      showResultError(title, err.gone ? err.message : "Progress stream failed: " + (err.message || String(err)));
       return null;
     }
     if (result) {
@@ -380,6 +443,85 @@
       showResultError(title, "Run canceled before a result was received.");
     }
     return result;
+  }
+
+  // Attach to an existing running job (for example after a page reload).
+  async function attachJob(jobId, tool) {
+    const started = performance.now();
+    showRunning(tool + " — live job", tool);
+    state.currentJobId = jobId;
+    $("cancel-run").classList.remove("hidden");
+    $("cancel-run").disabled = false;
+    try {
+      const result = await streamJob(jobId, appendProgressLine);
+      if (result) {
+        showResult(tool, result, Math.round(performance.now() - started), tool);
+      } else if (state.currentJobId) {
+        showResultError(tool, "Job stream was interrupted before a result arrived.");
+      }
+    } catch (err) {
+      if (err.unauthorized) {
+        showAuth("That token was rejected. Enter a valid token to continue.");
+        return;
+      }
+      showResultError(tool, err.message || String(err));
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Job history
+  // ---------------------------------------------------------------------
+
+  function renderJobHistory() {
+    const wrap = $("job-history");
+    const list = $("job-history-list");
+    list.textContent = "";
+    if (!state.jobHistory.length) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    for (const j of state.jobHistory.slice(0, 12)) {
+      const running = j.status === "running";
+      const exit = j.exit_code !== undefined ? j.exit_code : "?";
+      const label = j.tool.replace(/^agentsec_/, "") + (running ? " · running" : " · exit " + exit);
+      const chip = el("button", {
+        class: "btn small ghost job-chip" + (j.id === state.currentJobId ? " active" : ""),
+        type: "button",
+        text: label,
+        title: "Job " + j.id,
+      });
+      chip.addEventListener("click", async () => {
+        if (running) {
+          if (j.id === state.currentJobId) return;
+          attachJob(j.id, j.tool);
+          return;
+        }
+        try {
+          const snap = await api("/api/jobs/" + encodeURIComponent(j.id));
+          if (snap && snap.result) showResult(snap.tool, snap.result, undefined, snap.tool);
+          else if (snap && snap.status === "running") attachJob(snap.id, snap.tool);
+          else showResultError(snap ? snap.tool : "job", "Job snapshot has no result.");
+        } catch (err) {
+          if (err.unauthorized) {
+            showAuth("That token was rejected. Enter a valid token to continue.");
+            return;
+          }
+          showBanner("Cannot load job: " + (err.message || String(err)));
+        }
+      });
+      list.appendChild(chip);
+    }
+  }
+
+  async function refreshHistory() {
+    try {
+      const data = await api("/api/jobs");
+      state.jobHistory = data && Array.isArray(data.jobs) ? data.jobs : [];
+      renderJobHistory();
+    } catch (err) {
+      /* older servers or transient errors: the history strip is optional */
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -426,7 +568,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // Workspace browser + upload
+  // Workspace browser, preview and upload
   // ---------------------------------------------------------------------
 
   function formatBytes(n) {
@@ -434,6 +576,43 @@
     if (n < 1024) return n + " B";
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
     return (n / (1024 * 1024)).toFixed(1) + " MiB";
+  }
+
+  function hidePreview() {
+    $("preview-panel").classList.add("hidden");
+    $("preview-text").textContent = "";
+    $("preview-path").textContent = "";
+    $("preview-meta").textContent = "";
+  }
+
+  async function previewFile(path) {
+    const panel = $("preview-panel");
+    const pre = $("preview-text");
+    const meta = $("preview-meta");
+    $("preview-path").textContent = path;
+    meta.textContent = "";
+    pre.textContent = "Loading…";
+    panel.classList.remove("hidden");
+    try {
+      const data = await api("/api/preview?path=" + encodeURIComponent(path));
+      let info = formatBytes(data.size);
+      if (data.truncated) info += " · truncated to 64 KiB";
+      if (data.binary) {
+        meta.textContent = info + " · binary";
+        pre.textContent = "(binary file — preview not available)";
+      } else {
+        meta.textContent = info;
+        pre.textContent = data.text && data.text.length ? data.text : "(empty file)";
+      }
+    } catch (err) {
+      if (err.unauthorized) {
+        showAuth("That token was rejected. Enter a valid token to continue.");
+        panel.classList.add("hidden");
+        return;
+      }
+      meta.textContent = "preview unavailable";
+      pre.textContent = err.message || String(err);
+    }
   }
 
   function renderBrowser(entries, truncated) {
@@ -454,6 +633,9 @@
         row.appendChild(el("span", { class: "browser-name", text: e.name + (e.symlink ? " (symlink)" : "") }));
         row.appendChild(el("span", { class: "muted", text: e.symlink ? "not followed" : formatBytes(e.size) }));
         if (!e.symlink) {
+          const preview = el("button", { class: "btn small ghost", type: "button", text: "Preview" });
+          preview.addEventListener("click", () => previewFile(e.path));
+          row.appendChild(preview);
           const copy = el("button", { class: "btn small ghost", type: "button", text: "Copy path" });
           copy.addEventListener("click", async () => {
             try {
@@ -480,6 +662,7 @@
       state.browserPath = data.path || ".";
       $("browser-path").textContent = state.browserPath === "." ? "/ (workspace root)" : "/" + state.browserPath;
       $("browser-up").disabled = state.browserPath === ".";
+      hidePreview();
       renderBrowser(data.entries, data.truncated);
     } catch (err) {
       if (err.unauthorized) {
@@ -495,8 +678,10 @@
     $("browser-section").classList.toggle("hidden", !state.browserOpen);
     $("browse-toggle").textContent = state.browserOpen ? "Hide files" : "Browse files";
     if (state.browserOpen) {
-      $("upload-controls").classList.toggle("hidden", state.readOnly);
+      $("upload-controls").classList.toggle("hidden", !canWrite());
       await loadWorkspace(state.browserPath || ".");
+    } else {
+      hidePreview();
     }
   }
 
@@ -688,10 +873,24 @@
     state.version = info.version || "";
     state.workspace = info.workspace || "";
     state.readOnly = !!info.read_only;
+    state.role = info.role || "operator";
+    state.actor = info.actor || "anonymous";
     $("version-pill").textContent = "v" + state.version;
     $("workspace").textContent = state.workspace;
-    $("mode-pill").textContent = state.readOnly ? "read-only" : "read + workspace writes";
-    $("mode-pill").className = "pill " + (state.readOnly ? "read" : "write");
+    if (state.role === "viewer") {
+      $("mode-pill").textContent = "viewer · read-only";
+      $("mode-pill").className = "pill read";
+    } else {
+      $("mode-pill").textContent = state.readOnly ? "read-only" : "read + workspace writes";
+      $("mode-pill").className = "pill " + (state.readOnly ? "read" : "write");
+    }
+    const rolePill = $("role-pill");
+    if (state.token) {
+      rolePill.textContent = state.role + " · " + state.actor;
+      rolePill.className = "pill " + (state.role === "viewer" ? "read" : "write");
+    } else {
+      rolePill.className = "pill hidden";
+    }
   }
 
   async function boot() {
@@ -702,6 +901,7 @@
       hideAuth();
       renderActions();
       await loadStack();
+      await refreshHistory();
     } catch (err) {
       if (err.unauthorized) {
         showAuth(state.token ? "That token was rejected. Enter a valid token to continue." : "");
@@ -731,9 +931,10 @@
         updateSignout();
         renderActions();
         await loadStack();
+        await refreshHistory();
       } catch (err) {
         state.token = "";
-        showAuth(err.unauthorized ? "That token was rejected. Check AGENTSEC_WEB_TOKEN." : (err.message || String(err)));
+        showAuth(err.unauthorized ? "That token was rejected. Check the token or tokens file." : (err.message || String(err)));
       } finally {
         btn.disabled = false;
         btn.textContent = "Connect";
@@ -775,6 +976,7 @@
         await api("/api/jobs/" + encodeURIComponent(state.currentJobId), { method: "DELETE" });
       } catch (err) {
         if (err.unauthorized) showAuth("That token was rejected. Enter a valid token to continue.");
+        else showBanner("Cancel failed: " + (err.message || String(err)));
       } finally {
         btn.disabled = false;
       }
@@ -788,6 +990,7 @@
       loadWorkspace(parts.length ? parts.join("/") : ".");
     });
     $("upload-btn").addEventListener("click", uploadFile);
+    $("preview-close").addEventListener("click", hidePreview);
   }
 
   document.addEventListener("DOMContentLoaded", () => {

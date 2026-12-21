@@ -55,7 +55,7 @@ jobs:
           python3 - <<'PY'
           import json
           d = json.load(open('/tmp/tools.json'))
-          assert len(d['tools']) == 12 and len(d['enabled']) == 12 and d['read_only'] is False and d['version'] == 'ci', d
+          assert len(d['tools']) == 13 and len(d['enabled']) == 13 and d['read_only'] is False and d['version'] == 'ci' and d['role'] == 'operator', d
           print('tools:', [t['name'] for t in d['tools']])
           PY
 
@@ -97,6 +97,24 @@ jobs:
           grep -q 'No findings.' /tmp/events.txt
           echo "job $JOB_ID streamed result + done events"
 
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' 'http://127.0.0.1:18080/api/jobs' > /tmp/jobs.json
+          grep -q '"status":"done"' /tmp/jobs.json
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' "http://127.0.0.1:18080/api/jobs/$JOB_ID" > /tmp/job.json
+          grep -q '"result"' /tmp/job.json
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' 'http://127.0.0.1:18080/api/preview?path=keycloak/keycloak.env' > /tmp/preview.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/preview.json'))
+          assert d['binary'] is False and 'KC_BOOTSTRAP_ADMIN_PASSWORD' in d['text'], d
+          print('preview:', d['path'], d['size'], 'bytes')
+          PY
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' 'http://127.0.0.1:18080/api/jobs' > /dev/null
+          curl -fsS -H 'Authorization: Bearer ci-token-0123456789' 'http://127.0.0.1:18080/metrics' > /tmp/metrics.txt
+          grep -q 'agentsec_build_info{version="ci"} 1' /tmp/metrics.txt
+          grep -q 'agentsec_tool_calls_total{tool="agentsec_tools",status="ok"} 1' /tmp/metrics.txt
+          grep -q 'agentsec_jobs_started_total 1' /tmp/metrics.txt
+          echo "jobs list/snapshot, file preview and /metrics verified"
+
           # Real-browser smoke: headless Chrome renders the SPA with live data.
           CHROME=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)
           test -n "$CHROME"
@@ -106,12 +124,58 @@ jobs:
           grep -q '8/8 tools available' /tmp/dom.html
           grep -q 'TrustGate CI-to-cloud scan' /tmp/dom.html
           grep -q 'agentsec_catalog_list' /tmp/dom.html
+          grep -q 'agentsec_scan' /tmp/dom.html
+          grep -q 'Run the full AgentSec scan' /tmp/dom.html
           grep -q 'id="auth" class="auth hidden"' /tmp/dom.html
-          echo "headless Chrome rendered the GUI: stack health 8/8, action forms and catalog actions present"
+          echo "headless Chrome rendered the GUI: stack health 8/8, action forms incl. agentsec_scan present"
 
           docker exec agentsec-ci /app/agentsec web healthcheck --url http://127.0.0.1:8080/healthz
           docker exec agentsec-ci /app/agentsec version
           docker logs agentsec-ci 2>&1 | tail -n 5
+      - name: Run TLS + role tokens container and exercise auth/roles
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/certs
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/certs/key.pem -out /tmp/certs/cert.pem -days 1 \
+            -subj "/CN=localhost" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" 2>/dev/null
+          cat > /tmp/certs/tokens.json <<'JSON'
+          {"tokens":[
+            {"name":"ci-viewer","role":"viewer","token":"viewer-token-0123456789"},
+            {"name":"ci-operator","role":"operator","token":"operator-token-0123456789"}
+          ]}
+          JSON
+          chmod 644 /tmp/certs/key.pem /tmp/certs/tokens.json
+          docker run -d --name agentsec-tls -p 127.0.0.1:18443:8443 \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            -v /tmp/ws:/workspace:ro -v /tmp/certs:/certs:ro agentsec:ci \
+            web --listen 0.0.0.0:8443 --workspace /workspace --tls-cert /certs/cert.pem --tls-key /certs/key.pem --tokens-file /certs/tokens.json
+          trap 'docker rm -f agentsec-tls >/dev/null 2>&1 || true' EXIT
+          ready=0
+          for _ in $(seq 1 30); do
+            if curl -fsS --cacert /tmp/certs/cert.pem https://127.0.0.1:18443/healthz; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then docker logs agentsec-tls; exit 1; fi
+          # Plain HTTP against the TLS port must not succeed.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18443/healthz)" != "200"
+          # Viewer token: 11 read-only tools, role viewer, upload denied (403).
+          curl -fsS --cacert /tmp/certs/cert.pem -H 'Authorization: Bearer viewer-token-0123456789' \
+            https://127.0.0.1:18443/api/tools > /tmp/ro-tools.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/ro-tools.json'))
+          assert len(d['tools']) == 11 and len(d['enabled']) == 11 and d['role'] == 'viewer' and d['actor'] == 'ci-viewer', d
+          names = [t['name'] for t in d['tools']]
+          assert 'agentsec_run_catalog' not in names and 'agentsec_scan' in names, names
+          print('viewer tools:', len(names), 'role:', d['role'])
+          PY
+          test "$(curl -s --cacert /tmp/certs/cert.pem -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer viewer-token-0123456789' -H 'Content-Type: application/octet-stream' --data-binary 'x' 'https://127.0.0.1:18443/api/upload?path=blocked.txt')" = "403"
+          # Operator token: full 13 tools over TLS.
+          curl -fsS --cacert /tmp/certs/cert.pem -H 'Authorization: Bearer operator-token-0123456789' \
+            https://127.0.0.1:18443/api/tools | grep -q '"role":"operator"'
+          docker exec agentsec-tls /app/agentsec web healthcheck --url https://127.0.0.1:8443/healthz --ca /certs/cert.pem
+          echo "TLS + role tokens verified (viewer 11 tools, upload 403; operator 13 tools; https healthcheck ok)"
 
   publish:
     name: publish ghcr.io/amirhosseing/agentsec

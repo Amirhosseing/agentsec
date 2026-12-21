@@ -28,20 +28,25 @@ Serve flags:
   --stdio            use the stdio transport (default when --http is not set)
   --http ADDR        listen for Streamable HTTP MCP requests at http://ADDR/mcp
   --workspace DIR    directory tools may access; every tool path is relative to it (default ".")
-  --read-only        expose only the ten read-only tools (hide the two writing tools)
-  --tools NAMES      comma-separated allowlist of MCP tool names to enable (default: all twelve)
+  --read-only        expose only the eleven read-only tools (hide the two writing tools)
+  --tools NAMES      comma-separated allowlist of MCP tool names to enable (default: all thirteen)
   --token TOKEN      require "Authorization: Bearer TOKEN" on HTTP requests (or AGENTSEC_MCP_TOKEN).
                      Required when --http listens on a non-loopback address. Prefer --token-file
                      or the environment variable: --token is visible in process listings.
   --token-file FILE  read the bearer token from FILE (mutually exclusive with --token)
+  --tokens-file FILE JSON file of named bearer tokens with roles (viewer|operator); mutually
+                     exclusive with --token, --token-file and AGENTSEC_MCP_TOKEN
+  --tls-cert FILE    PEM certificate chain enabling HTTPS for --http (requires --tls-key)
+  --tls-key FILE     PEM private key enabling HTTPS for --http (requires --tls-cert)
   --timeout DUR      per tool-call timeout as a Go duration (default 2m)
   --bin-dir DIR      directory containing the AgentSec tools (same as AGENTSEC_BIN_DIR)
-  --audit-log FILE   append one JSON line per tool call to FILE (tool, args, exit, error, duration)
+  --audit-log FILE   append one JSON line per tool call to FILE (time, tool, args, exit, error, duration, actor, role, remote_ip)
   --rate-limit N     cap HTTP POST tool calls per second (float; default 0 = unlimited)
 
 MCP tools (all return structuredContent {tool, exit_code, is_error, output, report?}):
   agentsec_tools                   list the eight tools with resolved path, source and version (read-only)
   agentsec_doctor                  run each tool's offline doctor self-test (read-only)
+  agentsec_scan                    run the unified offline scan (agent-preflight, preflight, trustgate, preflight-detect, aig) -> agentsec.report/v1 or SARIF (read-only)
   agentsec_validate_preflight      agent-preflight check on a workspace path (+ optional catalog stats) (read-only)
   agentsec_trustgate_scan          offline GitHub Actions -> AWS IAM OIDC trust audit (read-only)
   agentsec_preflight_detect_scan   offline detection scan of agent traces, AgentIR reports or OTLP JSON (read-only)
@@ -53,15 +58,20 @@ MCP tools (all return structuredContent {tool, exit_code, is_error, output, repo
   agentsec_run_catalog             import artifacts into an agent-catalog JSON file in the workspace
   agentsec_run_incident            verify an AgentIR case and write report.json / timeline.jsonl / findings.ocsf.json
 
+MCP protocol features:
+  * Resources: resources/list and resources/read expose workspace files as read-only text previews (<= 64 KiB).
+  * Prompts: prompts/list and prompts/get provide reusable templates (scan-workspace, validate-preflight, catalog-merge, incident).
+  * Progress: tools/call with params._meta.progressToken streams notifications/progress while a tool runs.
+
 Safety model:
   * Offline only; no downloads, no telemetry, no shell (tools are executed with argument arrays).
   * Tool arguments are paths relative to --workspace. Absolute paths, ".." traversal and symlinks
     that resolve outside the workspace are rejected.
   * --read-only removes agentsec_run_catalog and agentsec_run_incident; --tools enables only the named tools.
-  * HTTP defaults to loopback; non-loopback listens require a token. Browser requests with a
-    non-loopback Origin header are rejected.
-  * The server exposes a fixed allowlist of twelve tools; it does not forward arbitrary commands.
-  * --audit-log FILE appends one JSON line per tool call; --rate-limit N caps HTTP tool calls per second.
+  * --tokens-file adds named viewer/operator tokens: viewers only see and call read-only tools.
+  * HTTP defaults to loopback; non-loopback listens require a token or tokens file. Browser requests
+    with a non-loopback Origin header are rejected. --tls-cert/--tls-key serve HTTPS (TLS 1.2+).
+  * The server exposes a fixed allowlist of thirteen tools; it does not forward arbitrary commands.
 
 Examples:
   # Hermes Agent (~/.hermes/config.yaml) or OpenClaw (mcp.servers):
@@ -76,6 +86,7 @@ Examples:
   export AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)"
   agentsec mcp serve --http 127.0.0.1:8765 --workspace /srv/workspace
   agentsec mcp serve --http 127.0.0.1:8765 --token-file /run/secrets/agentsec-token --workspace /srv/workspace
+  agentsec mcp serve --http 0.0.0.0:8765 --tls-cert cert.pem --tls-key key.pem --tokens-file tokens.json --workspace /srv/workspace
 `
 
 // parseRateLimit parses a positive requests-per-second value.
@@ -157,6 +168,10 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	timeout := 2 * time.Minute
 	auditLogPath := ""
 	rateLimit := 0.0
+	tokensFile := ""
+	tokensFileSet := false
+	tlsCertPath := ""
+	tlsKeyPath := ""
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		name := a
@@ -201,6 +216,27 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			tokenFileFlag, tokenFileSet = val, true
+		case "--tokens-file":
+			val, ok := mcpFlagValue(rest, &i, "--tokens-file")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --tokens-file requires a path")
+				return 1
+			}
+			tokensFile, tokensFileSet = val, true
+		case "--tls-cert":
+			val, ok := mcpFlagValue(rest, &i, "--tls-cert")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --tls-cert requires a PEM certificate file")
+				return 1
+			}
+			tlsCertPath = val
+		case "--tls-key":
+			val, ok := mcpFlagValue(rest, &i, "--tls-key")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --tls-key requires a PEM private key file")
+				return 1
+			}
+			tlsKeyPath = val
 		case "--http":
 			val, ok := mcpFlagValue(rest, &i, "--http")
 			if !ok || strings.TrimSpace(val) == "" {
@@ -272,8 +308,12 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	if opts.BinDir == "" {
 		opts.BinDir = os.Getenv("AGENTSEC_BIN_DIR")
 	}
-	token, err := resolveMCPToken(tokenFlag, tokenSet, tokenFileFlag, tokenFileSet)
+	auth, err := resolveAuth(tokenFlag, tokenSet, tokenFileFlag, tokenFileSet, tokensFile, tokensFileSet, "AGENTSEC_MCP_TOKEN")
 	if err != nil {
+		fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", err)
+		return 1
+	}
+	if err := loadTLS(tlsCertPath, tlsKeyPath); err != nil {
 		fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", err)
 		return 1
 	}
@@ -283,8 +323,8 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 			fmt.Fprintf(env.stderr, "agentsec: mcp serve: invalid --http address %q: %v\n", httpAddr, err)
 			return 1
 		}
-		if token == "" && !mcpserver.IsLoopbackListen(httpAddr) {
-			fmt.Fprintf(env.stderr, "agentsec: mcp serve: refusing to listen on non-loopback address %q without --token (or AGENTSEC_MCP_TOKEN)\n", httpAddr)
+		if !auth.Required() && !mcpserver.IsLoopbackListen(httpAddr) {
+			fmt.Fprintf(env.stderr, "agentsec: mcp serve: refusing to listen on non-loopback address %q without --token, --token-file, --tokens-file (or AGENTSEC_MCP_TOKEN)\n", httpAddr)
 			return 1
 		}
 	}
@@ -336,16 +376,22 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	ready := make(chan net.Addr, 1)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- srv.ServeHTTP(ctx, httpAddr, token, func(a net.Addr) { ready <- a })
+		errCh <- srv.ServeHTTPWithOptions(ctx, mcpserver.HTTPOptions{
+			Addr:        httpAddr,
+			Auth:        auth,
+			TLSCertFile: tlsCertPath,
+			TLSKeyFile:  tlsKeyPath,
+		}, func(a net.Addr) { ready <- a })
 	}()
 	var serveErr error
 	select {
 	case bound := <-ready:
-		auth := "no auth (loopback only)"
-		if token != "" {
-			auth = "bearer token required"
+		authDesc := auth.Describe()
+		endpoint := mcpserver.ListenDescription(bound)
+		if tlsCertPath != "" {
+			endpoint = mcpserver.ListenDescriptionTLS(bound)
 		}
-		fmt.Fprintf(env.stderr, "agentsec mcp: Streamable HTTP at %s (workspace %s, %s, %s, %d/%d tools, timeout %s)\n", mcpserver.ListenDescription(bound), srv.Workspace(), mode, auth, len(srv.Tools()), len(mcpserver.ToolNames()), timeout)
+		fmt.Fprintf(env.stderr, "agentsec mcp: Streamable HTTP at %s (workspace %s, %s, %s, %d/%d tools, timeout %s)\n", endpoint, srv.Workspace(), mode, authDesc, len(srv.Tools()), len(mcpserver.ToolNames()), timeout)
 		serveErr = <-errCh
 	case serveErr = <-errCh:
 	}

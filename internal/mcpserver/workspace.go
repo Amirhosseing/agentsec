@@ -1,12 +1,16 @@
 package mcpserver
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // WorkspaceEntry describes one entry of a workspace directory listing.
@@ -104,4 +108,134 @@ func (s *Server) PrepareUpload(input string, overwrite bool) (abs, clean string,
 		}
 	}
 	return out, clean, nil
+}
+
+// MaxPreviewBytes caps how much of a file the preview and MCP resource
+// readers return.
+const MaxPreviewBytes = 64 << 10
+
+// FilePreview is a bounded, text-only preview of a workspace file.
+type FilePreview struct {
+	Path      string `json:"path"`
+	Size      int64  `json:"size"`
+	Truncated bool   `json:"truncated"`
+	Binary    bool   `json:"binary"`
+	Text      string `json:"text,omitempty"`
+}
+
+// PreviewFile reads at most MaxPreviewBytes of an existing workspace file.
+// Directories are rejected, symlinks must resolve inside the workspace and
+// binary content (invalid UTF-8 or NUL bytes) is reported without text.
+func (s *Server) PreviewFile(input string) (FilePreview, error) {
+	clean, err := cleanRel(input, false)
+	if err != nil {
+		return FilePreview{}, err
+	}
+	abs, _, err := s.resolveExisting(input, false)
+	if err != nil {
+		return FilePreview{}, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return FilePreview{}, fmt.Errorf("path %q is not accessible", input)
+	}
+	if info.IsDir() {
+		return FilePreview{}, fmt.Errorf("path %q is a directory", input)
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return FilePreview{}, fmt.Errorf("cannot read %q", input)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxPreviewBytes+1))
+	if err != nil {
+		return FilePreview{}, fmt.Errorf("cannot read %q", input)
+	}
+	p := FilePreview{Path: clean, Size: info.Size()}
+	if len(data) > MaxPreviewBytes {
+		data = data[:MaxPreviewBytes]
+		p.Truncated = true
+	}
+	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		p.Binary = true
+		return p, nil
+	}
+	p.Text = string(data)
+	return p, nil
+}
+
+// ListWorkspaceFiles recursively lists regular files inside the workspace for
+// MCP resources/list. Hidden files are included, symlinks and VCS/dependency
+// directories are skipped, depth is capped at 6 levels and the result is
+// capped at limit entries (default and maximum 200).
+func (s *Server) ListWorkspaceFiles(limit int) []WorkspaceEntry {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	skip := map[string]bool{".git": true, "node_modules": true, "vendor": true, ".venv": true, "dist": true, "target": true}
+	out := make([]WorkspaceEntry, 0, 16)
+	_ = filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if len(out) >= limit {
+			return fs.SkipAll
+		}
+		if p == s.root {
+			return nil
+		}
+		rel, rerr := filepath.Rel(s.root, p)
+		if rerr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if skip[d.Name()] {
+				return filepath.SkipDir
+			}
+			if strings.Count(rel, "/") >= 6 {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		out = append(out, WorkspaceEntry{Name: d.Name(), Path: rel, Size: info.Size()})
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// WorkspaceResourceURI returns the MCP resource URI for a workspace file.
+func WorkspaceResourceURI(rel string) string {
+	return "agentsec://workspace/" + strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "./")
+}
+
+// ParseWorkspaceResourceURI extracts a workspace-relative path from an
+// agentsec://workspace/<rel> URI.
+func ParseWorkspaceResourceURI(uri string) (string, error) {
+	const prefix = "agentsec://workspace/"
+	if !strings.HasPrefix(uri, prefix) {
+		return "", fmt.Errorf("unsupported resource URI %q (want agentsec://workspace/<path>)", uri)
+	}
+	rel := strings.TrimPrefix(uri, prefix)
+	if strings.TrimSpace(rel) == "" {
+		return "", fmt.Errorf("resource URI is missing a path")
+	}
+	if strings.ContainsAny(rel, "?#") {
+		return "", fmt.Errorf("resource URI must not contain a query or fragment")
+	}
+	if _, err := cleanRel(rel, false); err != nil {
+		return "", err
+	}
+	return rel, nil
 }

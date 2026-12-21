@@ -1,0 +1,1343 @@
+{
+  "schema": "agent-identity-graph/v1",
+  "generated_at": "2026-12-17T00:00:00Z",
+  "sources": [
+    "agent-preflight:examples/demo/agent-preflight-report.json",
+    "aws:examples/demo/aws.json",
+    "github:examples/demo/github.json",
+    "k8s:examples/demo/k8s.json",
+    "usage:examples/demo/usage.json"
+  ],
+  "nodes": [
+    {
+      "id": "agent:agent-platform",
+      "type": "Agent",
+      "name": "agent-platform",
+      "provider": "agent-preflight",
+      "attributes": {
+        "discovered_mcp_servers": [
+          "mcp:docs"
+        ],
+        "preflight_files": [
+          ".mcp.json",
+          ".claude/settings.json"
+        ],
+        "preflight_findings": 2,
+        "preflight_max_severity": "error",
+        "preflight_target": "/home/dev/agent-platform"
+      },
+      "source": "agent-preflight:examples/demo/agent-preflight-report.json"
+    },
+    {
+      "id": "agent:dev-assistant",
+      "type": "Agent",
+      "name": "dev-assistant",
+      "provider": "github",
+      "environment": "dev",
+      "owner": "developer-experience",
+      "account": "acme",
+      "attributes": {
+        "description": "Developer workstation coding assistant.",
+        "harness": "codex",
+        "repo": "acme/devtools"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "agent:release-agent",
+      "type": "Agent",
+      "name": "release-agent",
+      "provider": "github",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "acme",
+      "attributes": {
+        "description": "Prepares and deploys platform releases.",
+        "harness": "claude-code",
+        "repo": "acme/agent-platform"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "agent:support-triage-agent",
+      "type": "Agent",
+      "name": "support-triage-agent",
+      "provider": "github",
+      "environment": "prod",
+      "owner": "support",
+      "account": "acme",
+      "internet_exposed": true,
+      "attributes": {
+        "description": "Answers customer tickets through a public web widget.",
+        "harness": "openai-agents",
+        "repo": "acme/support"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "cluster:prod-us-east",
+      "type": "Cluster",
+      "name": "prod-us-east",
+      "provider": "kubernetes",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "prod-us-east",
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "id": "credential:aws-prod-deploy",
+      "type": "Credential",
+      "name": "aws-prod-deploy",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "acme",
+      "sensitivity": "high",
+      "attributes": {
+        "kind": "aws-access-key",
+        "scope": "deploy",
+        "sensitive": true
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "credential:dev-readonly",
+      "type": "Credential",
+      "name": "dev-readonly",
+      "provider": "aws",
+      "environment": "dev",
+      "owner": "developer-experience",
+      "account": "acme",
+      "attributes": {
+        "kind": "aws-access-key",
+        "scope": "readonly",
+        "sensitive": false
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "credential:github-app-release",
+      "type": "Credential",
+      "name": "github-app-release",
+      "provider": "github",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "acme",
+      "sensitivity": "high",
+      "attributes": {
+        "kind": "github-app",
+        "scope": "contents:write",
+        "sensitive": true
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "credential:legacy-admin-key",
+      "type": "Credential",
+      "name": "legacy-admin-key",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "acme",
+      "sensitivity": "high",
+      "attributes": {
+        "kind": "aws-access-key",
+        "scope": "legacy partner automation",
+        "sensitive": true
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "credential:mcp-docs-token",
+      "type": "Credential",
+      "name": "mcp-docs-token",
+      "provider": "custom",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "acme",
+      "sensitivity": "high",
+      "attributes": {
+        "kind": "api-token",
+        "scope": "s3:GetObject, s3:PutObject",
+        "sensitive": true
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "credential:support-mcp-token",
+      "type": "Credential",
+      "name": "support-mcp-token",
+      "provider": "custom",
+      "environment": "prod",
+      "owner": "support",
+      "account": "acme",
+      "sensitivity": "high",
+      "attributes": {
+        "kind": "api-token",
+        "scope": "crm:read, rds:export",
+        "sensitive": true
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "identity:aws:account:111122223333",
+      "type": "Identity",
+      "name": "AWS account 111122223333",
+      "provider": "aws",
+      "account": "111122223333",
+      "attributes": {
+        "account_root": true
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "identity:k8s:prod-us-east:agents:release-agent",
+      "type": "Identity",
+      "name": "agents/release-agent",
+      "provider": "kubernetes",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "prod-us-east",
+      "attributes": {
+        "cluster": "prod-us-east",
+        "kind": "ServiceAccount",
+        "namespace": "agents",
+        "workload": "agent:release-agent"
+      },
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "id": "identity:public-unconstrained",
+      "type": "Identity",
+      "name": "Public (unconstrained)",
+      "provider": "aws",
+      "internet_exposed": true,
+      "attributes": {
+        "constrained": false,
+        "public": true
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "mcp:docs",
+      "type": "MCPServer",
+      "name": "docs",
+      "provider": "mcp",
+      "environment": "prod",
+      "owner": "platform",
+      "attributes": {
+        "auth": "none",
+        "description": "Internal documentation tools used by release-agent.",
+        "org": "acme",
+        "transport": "stdio",
+        "url": ""
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "mcp:support",
+      "type": "MCPServer",
+      "name": "support",
+      "provider": "mcp",
+      "environment": "prod",
+      "owner": "support",
+      "internet_exposed": true,
+      "attributes": {
+        "auth": "none",
+        "description": "Customer support MCP endpoint reachable from the public widget.",
+        "org": "acme",
+        "transport": "http",
+        "url": "http://support-mcp.acme.example"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "policy:aws:cross-account-ops:cross-account-ops-read",
+      "type": "Policy",
+      "name": "cross-account-ops-read",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "attributes": {
+        "actions": [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ],
+        "admin": false,
+        "role": "role:aws:cross-account-ops",
+        "wildcard_resources": false
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "policy:aws:dev-readonly:dev-readonly",
+      "type": "Policy",
+      "name": "dev-readonly",
+      "provider": "aws",
+      "environment": "dev",
+      "owner": "developer-experience",
+      "account": "111122223333",
+      "attributes": {
+        "actions": [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ],
+        "admin": false,
+        "role": "role:aws:dev-readonly",
+        "wildcard_resources": false
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "policy:aws:partner-admin:partner-admin",
+      "type": "Policy",
+      "name": "partner-admin",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "partner-ops",
+      "account": "222233334444",
+      "attributes": {
+        "actions": [
+          "*"
+        ],
+        "admin": true,
+        "role": "role:aws:partner-admin",
+        "wildcard_resources": true
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "policy:aws:prod-deploy:prod-deploy-policy",
+      "type": "Policy",
+      "name": "prod-deploy-policy",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "attributes": {
+        "actions": [
+          "s3:GetObject",
+          "s3:PutObject",
+          "ecs:DescribeServices",
+          "ecs:UpdateService"
+        ],
+        "admin": false,
+        "role": "role:aws:prod-deploy",
+        "wildcard_resources": false
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "policy:aws:prod-emergency-admin:emergency-admin",
+      "type": "Policy",
+      "name": "emergency-admin",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "attributes": {
+        "actions": [
+          "*"
+        ],
+        "admin": true,
+        "role": "role:aws:prod-emergency-admin",
+        "wildcard_resources": true
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "policy:k8s:prod-us-east:agents:agent-namespace-admin",
+      "type": "Policy",
+      "name": "agent-namespace-admin permissions",
+      "provider": "kubernetes",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "prod-us-east",
+      "attributes": {
+        "actions": [
+          "*"
+        ],
+        "admin": true,
+        "cluster": "prod-us-east",
+        "role": "role:k8s:prod-us-east:agents:agent-namespace-admin",
+        "wildcard_resources": true
+      },
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "id": "policy:k8s:prod-us-east:agents:config-reader",
+      "type": "Policy",
+      "name": "config-reader permissions",
+      "provider": "kubernetes",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "prod-us-east",
+      "attributes": {
+        "actions": [
+          "get",
+          "list"
+        ],
+        "admin": false,
+        "cluster": "prod-us-east",
+        "role": "role:k8s:prod-us-east:agents:config-reader",
+        "wildcard_resources": false
+      },
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "id": "resource:aws:dev-artifacts-bucket",
+      "type": "Resource",
+      "name": "dev-artifacts-bucket",
+      "provider": "aws",
+      "environment": "dev",
+      "owner": "developer-experience",
+      "account": "111122223333",
+      "sensitivity": "low",
+      "attributes": {
+        "arn": "arn:aws:s3:::dev-artifacts-bucket",
+        "resource_type": "bucket"
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "resource:aws:prod-artifacts-bucket",
+      "type": "Resource",
+      "name": "prod-artifacts-bucket",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "sensitivity": "high",
+      "attributes": {
+        "arn": "arn:aws:s3:::prod-artifacts-bucket",
+        "resource_type": "bucket"
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "resource:aws:prod-config-secret",
+      "type": "Resource",
+      "name": "prod-config-secret",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "sensitivity": "critical",
+      "attributes": {
+        "arn": "arn:aws:secretsmanager:us-east-1:111122223333:secret:prod/config",
+        "resource_type": "secret"
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "resource:aws:prod-customer-db",
+      "type": "Resource",
+      "name": "prod-customer-db",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "support",
+      "account": "111122223333",
+      "sensitivity": "critical",
+      "attributes": {
+        "arn": "arn:aws:rds:us-east-1:111122223333:db:prod-customer-db",
+        "resource_type": "database"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "resource:aws:prod-deploy-target",
+      "type": "Resource",
+      "name": "prod-deploy-target",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "sensitivity": "high",
+      "attributes": {
+        "arn": "arn:aws:ecs:us-east-1:111122223333:service/prod-deploy-target",
+        "resource_type": "service"
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "resource:aws:prod-docs-bucket",
+      "type": "Resource",
+      "name": "prod-docs-bucket",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "sensitivity": "medium",
+      "attributes": {
+        "arn": "arn:aws:s3:::prod-docs-bucket",
+        "resource_type": "bucket"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "resource:github:acme/agent-platform",
+      "type": "Resource",
+      "name": "acme/agent-platform",
+      "provider": "github",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "resource:k8s:prod-us-east:configmaps:*",
+      "type": "Resource",
+      "name": "prod-us-east/configmaps/*",
+      "provider": "kubernetes",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "prod-us-east",
+      "attributes": {
+        "cluster": "prod-us-east",
+        "namespace": "agents",
+        "resource": "configmaps",
+        "resource_type": "configmap",
+        "wildcard": true
+      },
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "id": "role:aws:cross-account-ops",
+      "type": "Role",
+      "name": "cross-account-ops",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "attributes": {
+        "arn": "arn:aws:iam::111122223333:role/cross-account-ops"
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "role:aws:dev-readonly",
+      "type": "Role",
+      "name": "dev-readonly",
+      "provider": "aws",
+      "environment": "dev",
+      "owner": "developer-experience",
+      "account": "111122223333",
+      "attributes": {
+        "arn": "arn:aws:iam::111122223333:role/dev-readonly"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "role:aws:partner-admin",
+      "type": "Role",
+      "name": "partner-admin",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "partner-ops",
+      "account": "222233334444",
+      "attributes": {
+        "admin": true,
+        "arn": "arn:aws:iam::222233334444:role/partner-admin"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "role:aws:prod-deploy",
+      "type": "Role",
+      "name": "prod-deploy",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "attributes": {
+        "arn": "arn:aws:iam::111122223333:role/prod-deploy"
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "role:aws:prod-emergency-admin",
+      "type": "Role",
+      "name": "prod-emergency-admin",
+      "provider": "aws",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "111122223333",
+      "attributes": {
+        "admin": true,
+        "arn": "arn:aws:iam::111122223333:role/prod-emergency-admin"
+      },
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "id": "role:k8s:prod-us-east:agents:agent-namespace-admin",
+      "type": "Role",
+      "name": "agent-namespace-admin",
+      "provider": "kubernetes",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "prod-us-east",
+      "attributes": {
+        "admin": true,
+        "cluster": "prod-us-east",
+        "kind": "Role",
+        "namespace": "agents"
+      },
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "id": "role:k8s:prod-us-east:agents:config-reader",
+      "type": "Role",
+      "name": "config-reader",
+      "provider": "kubernetes",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "prod-us-east",
+      "attributes": {
+        "cluster": "prod-us-east",
+        "kind": "Role",
+        "namespace": "agents"
+      },
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "id": "tool:docs/search",
+      "type": "Tool",
+      "name": "docs/search",
+      "provider": "mcp",
+      "environment": "prod",
+      "owner": "platform",
+      "attributes": {
+        "description": "Search internal documentation",
+        "read_only": true,
+        "sensitive": false,
+        "server": "docs",
+        "write": false
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "tool:docs/write-docs",
+      "type": "Tool",
+      "name": "docs/write_docs",
+      "provider": "mcp",
+      "environment": "prod",
+      "owner": "platform",
+      "attributes": {
+        "description": "Create or update documentation",
+        "read_only": false,
+        "sensitive": false,
+        "server": "docs",
+        "write": true
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "tool:support/issue-refund",
+      "type": "Tool",
+      "name": "support/issue_refund",
+      "provider": "mcp",
+      "environment": "prod",
+      "owner": "support",
+      "attributes": {
+        "description": "Issue a refund",
+        "read_only": false,
+        "sensitive": false,
+        "server": "support",
+        "write": true
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "tool:support/lookup-customer",
+      "type": "Tool",
+      "name": "support/lookup_customer",
+      "provider": "mcp",
+      "environment": "prod",
+      "owner": "support",
+      "attributes": {
+        "description": "Look up a customer record",
+        "read_only": true,
+        "sensitive": false,
+        "server": "support",
+        "write": false
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "workflow:acme/agent-platform:nightly.yml",
+      "type": "Workflow",
+      "name": "nightly.yml",
+      "provider": "github",
+      "environment": "dev",
+      "owner": "platform",
+      "account": "acme",
+      "attributes": {
+        "oidc": true,
+        "path": "",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "repo": "acme/agent-platform",
+        "triggers": [
+          "schedule"
+        ]
+      },
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "id": "workflow:acme/agent-platform:release.yml",
+      "type": "Workflow",
+      "name": "release.yml",
+      "provider": "github",
+      "environment": "prod",
+      "owner": "platform",
+      "account": "acme",
+      "attributes": {
+        "oidc": true,
+        "path": "",
+        "permissions": {
+          "contents": "read",
+          "id-token": "write"
+        },
+        "repo": "acme/agent-platform",
+        "triggers": [
+          "push"
+        ]
+      },
+      "source": "github:examples/demo/github.json"
+    }
+  ],
+  "edges": [
+    {
+      "from": "agent:agent-platform",
+      "to": "mcp:docs",
+      "type": "uses",
+      "evidence": "agent-preflight report for /home/dev/agent-platform names MCP server docs",
+      "source": "agent-preflight:examples/demo/agent-preflight-report.json"
+    },
+    {
+      "from": "agent:dev-assistant",
+      "to": "credential:dev-readonly",
+      "type": "has_credential",
+      "evidence": "agent dev-assistant has credential credential:dev-readonly",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "agent:release-agent",
+      "to": "credential:aws-prod-deploy",
+      "type": "has_credential",
+      "evidence": "agent release-agent has credential credential:aws-prod-deploy",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "agent:release-agent",
+      "to": "credential:github-app-release",
+      "type": "has_credential",
+      "evidence": "agent release-agent has credential credential:github-app-release",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "agent:release-agent",
+      "to": "mcp:docs",
+      "type": "uses",
+      "evidence": "agent release-agent uses MCP server mcp:docs",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "agent:release-agent",
+      "to": "workflow:acme/agent-platform:release.yml",
+      "type": "uses",
+      "evidence": "agent release-agent uses workflow workflow:acme/agent-platform:release.yml",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "agent:release-agent",
+      "to": "identity:k8s:prod-us-east:agents:release-agent",
+      "type": "uses_identity",
+      "evidence": "agent:release-agent runs as service account agents/release-agent",
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "from": "agent:support-triage-agent",
+      "to": "credential:support-mcp-token",
+      "type": "has_credential",
+      "evidence": "agent support-triage-agent has credential credential:support-mcp-token",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "agent:support-triage-agent",
+      "to": "mcp:support",
+      "type": "uses",
+      "evidence": "agent support-triage-agent uses MCP server mcp:support",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "credential:aws-prod-deploy",
+      "to": "role:aws:prod-deploy",
+      "type": "maps_to",
+      "evidence": "credential aws-prod-deploy maps to role role:aws:prod-deploy",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "credential:dev-readonly",
+      "to": "role:aws:dev-readonly",
+      "type": "maps_to",
+      "evidence": "credential dev-readonly maps to role role:aws:dev-readonly",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "credential:github-app-release",
+      "to": "resource:github:acme/agent-platform",
+      "type": "grants",
+      "actions": [
+        "contents:write",
+        "pull_requests:write"
+      ],
+      "write": true,
+      "evidence": "credential github-app-release grants [contents:write pull_requests:write] on resource:github:acme/agent-platform",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "credential:legacy-admin-key",
+      "to": "role:aws:partner-admin",
+      "type": "maps_to",
+      "evidence": "credential legacy-admin-key maps to role role:aws:partner-admin",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "credential:mcp-docs-token",
+      "to": "resource:aws:prod-docs-bucket",
+      "type": "grants",
+      "actions": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "write": true,
+      "read": true,
+      "evidence": "credential mcp-docs-token grants [s3:GetObject s3:PutObject] on resource:aws:prod-docs-bucket",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "credential:support-mcp-token",
+      "to": "resource:aws:prod-customer-db",
+      "type": "grants",
+      "actions": [
+        "rds:DescribeDBInstances",
+        "rds:StartExportTask"
+      ],
+      "write": true,
+      "read": true,
+      "evidence": "credential support-mcp-token grants [rds:DescribeDBInstances rds:StartExportTask] on resource:aws:prod-customer-db",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "identity:aws:account:111122223333",
+      "to": "role:aws:cross-account-ops",
+      "type": "can_assume",
+      "evidence": "account 111122223333 is trusted by role cross-account-ops",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "identity:aws:account:111122223333",
+      "to": "role:aws:dev-readonly",
+      "type": "can_assume",
+      "evidence": "account 111122223333 is trusted by role dev-readonly",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "identity:aws:account:111122223333",
+      "to": "role:aws:prod-deploy",
+      "type": "can_assume",
+      "conditions": [
+        "StringEquals:aws:PrincipalTag/repo=acme/agent-platform"
+      ],
+      "evidence": "account 111122223333 is trusted by role prod-deploy",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "identity:k8s:prod-us-east:agents:release-agent",
+      "to": "role:k8s:prod-us-east:agents:agent-namespace-admin",
+      "type": "bound_to",
+      "evidence": "binding release-agent-admin binds identity:k8s:prod-us-east:agents:release-agent to role:k8s:prod-us-east:agents:agent-namespace-admin",
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "from": "identity:k8s:prod-us-east:agents:release-agent",
+      "to": "role:k8s:prod-us-east:agents:config-reader",
+      "type": "bound_to",
+      "evidence": "binding release-agent-config binds identity:k8s:prod-us-east:agents:release-agent to role:k8s:prod-us-east:agents:config-reader",
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "from": "identity:public-unconstrained",
+      "to": "role:aws:prod-emergency-admin",
+      "type": "can_assume",
+      "public": true,
+      "evidence": "trust policy allows Principal \"*\" with no conditions on role prod-emergency-admin",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "mcp:docs",
+      "to": "tool:docs/search",
+      "type": "exposes",
+      "read": true,
+      "evidence": "MCP server docs exposes tool search",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "mcp:docs",
+      "to": "tool:docs/write-docs",
+      "type": "exposes",
+      "write": true,
+      "evidence": "MCP server docs exposes tool write_docs",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "mcp:docs",
+      "to": "credential:mcp-docs-token",
+      "type": "has_credential",
+      "evidence": "MCP server docs is configured with credential credential:mcp-docs-token",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "mcp:support",
+      "to": "tool:support/issue-refund",
+      "type": "exposes",
+      "write": true,
+      "evidence": "MCP server support exposes tool issue_refund",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "mcp:support",
+      "to": "tool:support/lookup-customer",
+      "type": "exposes",
+      "read": true,
+      "evidence": "MCP server support exposes tool lookup_customer",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "mcp:support",
+      "to": "credential:support-mcp-token",
+      "type": "has_credential",
+      "evidence": "MCP server support is configured with credential credential:support-mcp-token",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "policy:aws:cross-account-ops:cross-account-ops-read",
+      "to": "resource:aws:prod-artifacts-bucket",
+      "type": "allows",
+      "actions": [
+        "s3:GetObject",
+        "s3:ListBucket"
+      ],
+      "read": true,
+      "evidence": "policy cross-account-ops-read allows [s3:GetObject s3:ListBucket] on prod-artifacts-bucket",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:dev-readonly:dev-readonly",
+      "to": "resource:aws:dev-artifacts-bucket",
+      "type": "allows",
+      "actions": [
+        "s3:GetObject",
+        "s3:ListBucket"
+      ],
+      "read": true,
+      "evidence": "policy dev-readonly allows [s3:GetObject s3:ListBucket] on dev-artifacts-bucket",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:partner-admin:partner-admin",
+      "to": "resource:aws:dev-artifacts-bucket",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:partner-admin:partner-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:partner-admin:partner-admin",
+      "to": "resource:aws:prod-artifacts-bucket",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:partner-admin:partner-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:partner-admin:partner-admin",
+      "to": "resource:aws:prod-config-secret",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:partner-admin:partner-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:partner-admin:partner-admin",
+      "to": "resource:aws:prod-customer-db",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:partner-admin:partner-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:partner-admin:partner-admin",
+      "to": "resource:aws:prod-deploy-target",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:partner-admin:partner-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:partner-admin:partner-admin",
+      "to": "resource:aws:prod-docs-bucket",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:partner-admin:partner-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:prod-deploy:prod-deploy-policy",
+      "to": "resource:aws:prod-artifacts-bucket",
+      "type": "allows",
+      "actions": [
+        "ecs:DescribeServices",
+        "ecs:UpdateService",
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "write": true,
+      "read": true,
+      "evidence": "policy prod-deploy-policy allows [s3:GetObject s3:PutObject ecs:DescribeServices ecs:UpdateService] on prod-artifacts-bucket",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:prod-deploy:prod-deploy-policy",
+      "to": "resource:aws:prod-deploy-target",
+      "type": "allows",
+      "actions": [
+        "ecs:DescribeServices",
+        "ecs:UpdateService",
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "write": true,
+      "read": true,
+      "evidence": "policy prod-deploy-policy allows [s3:GetObject s3:PutObject ecs:DescribeServices ecs:UpdateService] on prod-deploy-target",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:prod-emergency-admin:emergency-admin",
+      "to": "resource:aws:dev-artifacts-bucket",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:prod-emergency-admin:emergency-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:prod-emergency-admin:emergency-admin",
+      "to": "resource:aws:prod-artifacts-bucket",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:prod-emergency-admin:emergency-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:prod-emergency-admin:emergency-admin",
+      "to": "resource:aws:prod-config-secret",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:prod-emergency-admin:emergency-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:prod-emergency-admin:emergency-admin",
+      "to": "resource:aws:prod-customer-db",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:prod-emergency-admin:emergency-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:prod-emergency-admin:emergency-admin",
+      "to": "resource:aws:prod-deploy-target",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:prod-emergency-admin:emergency-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:aws:prod-emergency-admin:emergency-admin",
+      "to": "resource:aws:prod-docs-bucket",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:aws:prod-emergency-admin:emergency-admin applies to all aws resources",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "policy:k8s:prod-us-east:agents:agent-namespace-admin",
+      "to": "resource:k8s:prod-us-east:configmaps:*",
+      "type": "allows",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "wildcard": true,
+      "evidence": "wildcard policy policy:k8s:prod-us-east:agents:agent-namespace-admin applies to all kubernetes resources in cluster prod-us-east",
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "from": "policy:k8s:prod-us-east:agents:config-reader",
+      "to": "resource:k8s:prod-us-east:configmaps:*",
+      "type": "allows",
+      "actions": [
+        "get",
+        "list"
+      ],
+      "read": true,
+      "wildcard": true,
+      "evidence": "Kubernetes Role agents/config-reader allows verbs [get list] on configmaps/*",
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "from": "role:aws:cross-account-ops",
+      "to": "role:aws:partner-admin",
+      "type": "can_assume",
+      "evidence": "role partner-admin trusts principal arn:aws:iam::111122223333:role/cross-account-ops",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "role:aws:cross-account-ops",
+      "to": "policy:aws:cross-account-ops:cross-account-ops-read",
+      "type": "has_policy",
+      "actions": [
+        "s3:GetObject",
+        "s3:ListBucket"
+      ],
+      "read": true,
+      "evidence": "role cross-account-ops has policy cross-account-ops-read",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "role:aws:dev-readonly",
+      "to": "policy:aws:dev-readonly:dev-readonly",
+      "type": "has_policy",
+      "actions": [
+        "s3:GetObject",
+        "s3:ListBucket"
+      ],
+      "read": true,
+      "evidence": "role dev-readonly has policy dev-readonly",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "role:aws:partner-admin",
+      "to": "policy:aws:partner-admin:partner-admin",
+      "type": "has_policy",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "evidence": "role partner-admin has policy partner-admin",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "role:aws:prod-deploy",
+      "to": "policy:aws:prod-deploy:prod-deploy-policy",
+      "type": "has_policy",
+      "actions": [
+        "ecs:DescribeServices",
+        "ecs:UpdateService",
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "write": true,
+      "read": true,
+      "evidence": "role prod-deploy has policy prod-deploy-policy",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "role:aws:prod-emergency-admin",
+      "to": "policy:aws:prod-emergency-admin:emergency-admin",
+      "type": "has_policy",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "evidence": "role prod-emergency-admin has policy emergency-admin",
+      "source": "aws:examples/demo/aws.json"
+    },
+    {
+      "from": "role:k8s:prod-us-east:agents:agent-namespace-admin",
+      "to": "policy:k8s:prod-us-east:agents:agent-namespace-admin",
+      "type": "has_policy",
+      "actions": [
+        "*"
+      ],
+      "admin": true,
+      "write": true,
+      "read": true,
+      "evidence": "Kubernetes Role agent-namespace-admin has permissions [*]",
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "from": "role:k8s:prod-us-east:agents:config-reader",
+      "to": "policy:k8s:prod-us-east:agents:config-reader",
+      "type": "has_policy",
+      "actions": [
+        "get",
+        "list"
+      ],
+      "read": true,
+      "evidence": "Kubernetes Role config-reader has permissions [get list]",
+      "source": "k8s:examples/demo/k8s.json"
+    },
+    {
+      "from": "workflow:acme/agent-platform:nightly.yml",
+      "to": "role:aws:dev-readonly",
+      "type": "assumes",
+      "evidence": "workflow nightly.yml assumes role role:aws:dev-readonly",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "workflow:acme/agent-platform:release.yml",
+      "to": "role:aws:partner-admin",
+      "type": "assumes",
+      "evidence": "workflow release.yml assumes role role:aws:partner-admin",
+      "source": "github:examples/demo/github.json"
+    },
+    {
+      "from": "workflow:acme/agent-platform:release.yml",
+      "to": "role:aws:prod-deploy",
+      "type": "assumes",
+      "evidence": "workflow release.yml assumes role role:aws:prod-deploy",
+      "source": "github:examples/demo/github.json"
+    }
+  ],
+  "usage": [
+    {
+      "timestamp": "2026-12-16T09:00:00Z",
+      "principal": "credential:aws-prod-deploy",
+      "action": "sts:AssumeRole",
+      "resource": "role:aws:prod-deploy",
+      "source": "demo"
+    },
+    {
+      "timestamp": "2026-12-16T09:01:00Z",
+      "principal": "role:aws:prod-deploy",
+      "action": "s3:PutObject",
+      "resource": "resource:aws:prod-artifacts-bucket",
+      "source": "demo"
+    },
+    {
+      "timestamp": "2026-12-16T09:05:00Z",
+      "principal": "credential:support-mcp-token",
+      "action": "rds:DescribeDBInstances",
+      "resource": "resource:aws:prod-customer-db",
+      "source": "demo"
+    },
+    {
+      "timestamp": "2026-12-16T09:10:00Z",
+      "principal": "credential:github-app-release",
+      "action": "contents:write",
+      "resource": "resource:github:acme/agent-platform",
+      "source": "demo"
+    },
+    {
+      "timestamp": "2026-12-16T09:15:00Z",
+      "principal": "credential:dev-readonly",
+      "action": "s3:GetObject",
+      "resource": "resource:aws:dev-artifacts-bucket",
+      "source": "demo"
+    },
+    {
+      "timestamp": "2026-12-16T09:20:00Z",
+      "principal": "credential:legacy-admin-key",
+      "action": "sts:AssumeRole",
+      "resource": "role:aws:partner-admin",
+      "source": "demo"
+    },
+    {
+      "timestamp": "2026-12-16T09:21:00Z",
+      "principal": "role:aws:partner-admin",
+      "action": "s3:GetObject",
+      "resource": "resource:aws:prod-config-secret",
+      "source": "demo"
+    }
+  ]
+}

@@ -1,14 +1,14 @@
 // Package webui serves the AgentSec web GUI and its JSON API. The GUI is a
 // dependency-free, offline single-page app embedded with go:embed; every API
 // call goes through the same allowlisted MCP tool layer used by
-// `agentsec mcp serve`, so workspace confinement, read-only mode, timeouts and
-// serialization are identical across both surfaces.
+// `agentsec mcp serve`, so workspace confinement, read-only mode, timeouts,
+// roles and locking are identical across both surfaces.
 package webui
 
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
+	"crypto/tls"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,8 +32,7 @@ import (
 //go:embed static
 var embeddedStatic embed.FS
 
-// maxBodyBytes caps one /api/tool request body. Arguments are short paths,
-// strings and booleans, so 1 MiB is generous.
+// maxBodyBytes caps one JSON request body; maxUploadBytes caps raw uploads.
 const (
 	maxBodyBytes   = 1 << 20
 	maxUploadBytes = 2 << 20
@@ -51,25 +51,38 @@ func staticSub() fs.FS {
 	return sub
 }
 
-// Handler returns the web GUI and JSON API handler. Static assets and
-// /healthz are public; /api/* requires the bearer token when one is configured.
-// Without a token (loopback-only deployments), cross-origin browser requests
-// are rejected so a random website cannot drive the local API.
+// Handler returns the web GUI and JSON API handler for a single bearer token
+// (empty disables authentication; loopback-only mode). Static assets and
+// /healthz are public; /api/* and /metrics require the bearer token when one
+// is configured.
 func Handler(srv *mcpserver.Server, token string) http.Handler {
+	return HandlerAuth(srv, mcpserver.NewSingleToken(token))
+}
+
+// HandlerAuth returns the handler for the given authentication policy (a
+// single token, a named-role tokens file, or nil for loopback-only mode).
+// Without auth, cross-origin browser requests are rejected so a random website
+// cannot drive the local API.
+func HandlerAuth(srv *mcpserver.Server, auth *mcpserver.Authenticator) http.Handler {
 	static := staticSub()
 	jobs := newJobStore()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setSecurityHeaders(w)
+		if r.TLS != nil {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		p := r.URL.Path
 		switch {
 		case p == "/healthz":
 			handleHealthz(w, r)
+		case p == "/metrics":
+			handleMetrics(w, r, srv, auth, jobs)
 		case p == "/" || p == "/index.html":
 			serveStatic(w, r, static, "index.html")
 		case strings.HasPrefix(p, "/static/"):
 			serveStatic(w, r, static, strings.TrimPrefix(p, "/static/"))
 		case strings.HasPrefix(p, "/api/"):
-			handleAPI(w, r, srv, token, jobs)
+			handleAPI(w, r, srv, auth, jobs)
 		default:
 			http.NotFound(w, r)
 		}
@@ -160,7 +173,36 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, apiError{Error: msg})
 }
 
-func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, token string, jobs *jobStore) {
+// handleMetrics serves Prometheus text metrics. It requires the same
+// authentication as /api/* but is never rate-limited.
+func handleMetrics(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, auth *mcpserver.Authenticator, jobs *jobStore) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if _, ok := authorize(w, r, auth); !ok {
+		return
+	}
+	body := srv.MetricsText() + jobs.metricsText()
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.WriteString(w, body)
+}
+
+func withRequestContext(r *http.Request, p mcpserver.Principal) *http.Request {
+	ctx := mcpserver.WithPrincipal(r.Context(), p)
+	if host := mcpserver.RemoteHost(r.RemoteAddr); host != "" {
+		ctx = mcpserver.WithRemoteAddr(ctx, host)
+	}
+	return r.WithContext(ctx)
+}
+
+func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, auth *mcpserver.Authenticator, jobs *jobStore) {
 	w.Header().Set("Cache-Control", "no-store")
 	p := r.URL.Path
 	switch {
@@ -170,7 +212,8 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if !authorize(w, r, token) {
+		principal, ok := authorize(w, r, auth)
+		if !ok {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -178,8 +221,10 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			"version":   version.Version,
 			"workspace": srv.Workspace(),
 			"read_only": srv.ReadOnly(),
-			"enabled":   srv.Tools(),
-			"tools":     srv.ToolDefs(),
+			"enabled":   srv.ToolsFor(principal),
+			"tools":     srv.ToolDefsFor(principal),
+			"actor":     principal.Name,
+			"role":      string(principal.Role),
 		})
 	case p == "/api/workspace":
 		if r.Method != http.MethodGet {
@@ -187,7 +232,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if !authorize(w, r, token) {
+		if _, ok := authorize(w, r, auth); !ok {
 			return
 		}
 		clean, entries, truncated, err := srv.ListWorkspace(r.URL.Query().Get("path"))
@@ -199,18 +244,39 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			entries = []mcpserver.WorkspaceEntry{}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"path": clean, "entries": entries, "truncated": truncated})
+	case p == "/api/preview":
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if _, ok := authorize(w, r, auth); !ok {
+			return
+		}
+		preview, err := srv.PreviewFile(r.URL.Query().Get("path"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
 	case p == "/api/upload":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if !authorize(w, r, token) {
+		principal, ok := authorize(w, r, auth)
+		if !ok {
 			return
 		}
 		if srv.ReadOnly() {
 			drainRequestBody(w, r)
 			writeError(w, http.StatusForbidden, "read-only mode: uploads are disabled")
+			return
+		}
+		if principal.Role == mcpserver.RoleViewer {
+			drainRequestBody(w, r)
+			writeError(w, http.StatusForbidden, "viewer role: uploads are disabled")
 			return
 		}
 		if !allowRate(w, r, srv) {
@@ -262,12 +328,17 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"path": clean, "size": len(data)})
 	case p == "/api/jobs":
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "POST")
+		if r.Method != http.MethodGet && r.Method != http.MethodPost {
+			w.Header().Set("Allow", "GET, POST")
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if !authorize(w, r, token) {
+		principal, ok := authorize(w, r, auth)
+		if !ok {
+			return
+		}
+		if r.Method == http.MethodGet {
+			writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs.list()})
 			return
 		}
 		if !allowRate(w, r, srv) {
@@ -306,8 +377,12 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			writeError(w, http.StatusNotFound, "unknown tool: "+req.Tool)
 			return
 		}
+		if principal.Role == mcpserver.RoleViewer && !mcpserver.IsReadOnlyTool(req.Tool) {
+			writeError(w, http.StatusForbidden, "tool not enabled for role viewer: "+req.Tool)
+			return
+		}
 		enabled := false
-		for _, n := range srv.Tools() {
+		for _, n := range srv.ToolsFor(principal) {
 			if n == req.Tool {
 				enabled = true
 				break
@@ -317,7 +392,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			writeError(w, http.StatusForbidden, "tool not enabled: "+req.Tool)
 			return
 		}
-		j, err := jobs.start(srv, req.Tool, json.RawMessage(args))
+		j, err := jobs.start(srv, req.Tool, json.RawMessage(args), principal)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "cannot start job")
 			return
@@ -336,7 +411,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 				writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 				return
 			}
-			if !authorize(w, r, token) {
+			if _, ok := authorize(w, r, auth); !ok {
 				return
 			}
 			j := jobs.get(id)
@@ -351,19 +426,35 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			writeError(w, http.StatusNotFound, "unknown job")
 			return
 		}
-		if r.Method != http.MethodDelete {
-			w.Header().Set("Allow", "DELETE")
+		switch r.Method {
+		case http.MethodGet:
+			if _, ok := authorize(w, r, auth); !ok {
+				return
+			}
+			snap, ok := jobs.snapshot(rest)
+			if !ok {
+				writeError(w, http.StatusNotFound, "unknown job")
+				return
+			}
+			writeJSON(w, http.StatusOK, snap)
+		case http.MethodDelete:
+			principal, ok := authorize(w, r, auth)
+			if !ok {
+				return
+			}
+			if principal.Role == mcpserver.RoleViewer {
+				writeError(w, http.StatusForbidden, "viewer role: canceling jobs is disabled")
+				return
+			}
+			if !jobs.cancel(rest) {
+				writeError(w, http.StatusNotFound, "unknown job")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"id": rest, "canceled": true})
+		default:
+			w.Header().Set("Allow", "GET, DELETE")
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
 		}
-		if !authorize(w, r, token) {
-			return
-		}
-		if !jobs.cancel(rest) {
-			writeError(w, http.StatusNotFound, "unknown job")
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"id": rest, "canceled": true})
 	case strings.HasPrefix(p, "/api/tool/"):
 		name := strings.TrimPrefix(p, "/api/tool/")
 		if name == "" || strings.Contains(name, "/") {
@@ -375,7 +466,8 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if !authorize(w, r, token) {
+		principal, ok := authorize(w, r, auth)
+		if !ok {
 			return
 		}
 		if !allowRate(w, r, srv) {
@@ -389,6 +481,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, to
 			writeError(w, http.StatusBadRequest, "arguments must be a JSON object")
 			return
 		}
+		r = withRequestContext(r, principal)
 		result, err := srv.CallTool(r.Context(), name, json.RawMessage(body))
 		if err != nil {
 			msg := err.Error()
@@ -451,6 +544,31 @@ func validJobID(id string) bool {
 	return true
 }
 
+// sseResume is the parsed Last-Event-ID state for a job SSE stream.
+type sseResume struct {
+	done       bool
+	skipResult bool
+	linesFrom  int // number of progress lines already received (0 = none); -1 = skip all
+}
+
+func parseLastEventID(raw string) sseResume {
+	id := strings.TrimSpace(raw)
+	switch id {
+	case "":
+		return sseResume{}
+	case "result":
+		return sseResume{skipResult: true, linesFrom: -1}
+	case "done":
+		return sseResume{done: true}
+	default:
+		n, err := strconv.Atoi(id)
+		if err != nil || n < 0 {
+			return sseResume{}
+		}
+		return sseResume{linesFrom: n}
+	}
+}
+
 func serveJobEvents(w http.ResponseWriter, r *http.Request, j *job) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -463,23 +581,35 @@ func serveJobEvents(w http.ResponseWriter, r *http.Request, j *job) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
-	writeEvent := func(event string, v any) bool {
+	writeEvent := func(event, id string, v any) bool {
 		b, err := json.Marshal(v)
 		if err != nil {
 			return false
 		}
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b); err != nil {
+		if _, err := fmt.Fprintf(w, "id: %s\nevent: %s\ndata: %s\n\n", id, event, b); err != nil {
 			return false
 		}
 		flusher.Flush()
 		return true
 	}
-	sentLines := 0
-	sentResult := false
+	resume := parseLastEventID(r.Header.Get("Last-Event-ID"))
+	if resume.done {
+		_ = writeEvent("done", "done", map[string]any{"id": j.id})
+		return
+	}
+	sentLines := resume.linesFrom
+	if sentLines < 0 {
+		sentLines = maxJobLines
+	}
+	sentResult := resume.skipResult
 	for {
 		j.mu.Lock()
-		lines := append([]string(nil), j.lines[sentLines:]...)
-		sentLines = len(j.lines)
+		from := sentLines
+		var lines []string
+		if from < len(j.lines) {
+			lines = append([]string(nil), j.lines[from:]...)
+			sentLines = len(j.lines)
+		}
 		var res *mcpserver.CallResult
 		if j.result != nil && !sentResult {
 			copyRes := *j.result
@@ -488,19 +618,19 @@ func serveJobEvents(w http.ResponseWriter, r *http.Request, j *job) {
 		finished := j.finished
 		wait := j.notify
 		j.mu.Unlock()
-		for _, line := range lines {
-			if !writeEvent("progress", line) {
+		for i, line := range lines {
+			if !writeEvent("progress", strconv.Itoa(from+i+1), line) {
 				return
 			}
 		}
 		if res != nil {
 			sentResult = true
-			if !writeEvent("result", res) {
+			if !writeEvent("result", "result", res) {
 				return
 			}
 		}
 		if finished {
-			_ = writeEvent("done", map[string]any{"id": j.id})
+			_ = writeEvent("done", "done", map[string]any{"id": j.id})
 			return
 		}
 		select {
@@ -511,26 +641,27 @@ func serveJobEvents(w http.ResponseWriter, r *http.Request, j *job) {
 	}
 }
 
-// authorize enforces the bearer token when one is configured. In loopback-only
-// mode (no token) it rejects cross-origin browser requests; a valid token makes
-// cross-origin requests harmless because browsers never attach it
-// automatically, so authenticated reverse-proxy setups keep working.
-func authorize(w http.ResponseWriter, r *http.Request, token string) bool {
-	if token != "" {
-		if !validBearer(r.Header.Get("Authorization"), token) {
+// authorize enforces the configured token policy. With auth required, a valid
+// bearer token yields its principal (viewer or operator). In loopback-only
+// mode (no auth configured) cross-origin browser requests are rejected and the
+// caller is treated as an anonymous operator.
+func authorize(w http.ResponseWriter, r *http.Request, auth *mcpserver.Authenticator) (mcpserver.Principal, bool) {
+	if auth.Required() {
+		p, ok := auth.Authenticate(r.Header.Get("Authorization"))
+		if !ok {
 			drainRequestBody(w, r)
 			w.Header().Set("WWW-Authenticate", `Bearer realm="agentsec-web"`)
 			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return false
+			return mcpserver.Principal{}, false
 		}
-		return true
+		return p, true
 	}
 	if origin := r.Header.Get("Origin"); origin != "" && !loopbackOrigin(origin) && !sameHostOrigin(origin, r.Host) {
 		drainRequestBody(w, r)
 		writeError(w, http.StatusForbidden, "forbidden origin")
-		return false
+		return mcpserver.Principal{}, false
 	}
-	return true
+	return mcpserver.AnonymousPrincipal(), true
 }
 
 // drainRequestBody consumes a bounded POST body before an early error response
@@ -541,15 +672,6 @@ func drainRequestBody(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, maxBodyBytes))
-}
-
-func validBearer(header, token string) bool {
-	const prefix = "bearer "
-	if len(header) < len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
-		return false
-	}
-	provided := strings.TrimSpace(header[len(prefix):])
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
 }
 
 func loopbackOrigin(origin string) bool {
@@ -573,15 +695,40 @@ func sameHostOrigin(origin, host string) bool {
 	return strings.EqualFold(u.Host, host)
 }
 
+// Options configures the web server listener.
+type Options struct {
+	// Addr is the listen address (host:port).
+	Addr string
+	// Auth is the bearer-token policy; nil enables loopback-only mode.
+	Auth *mcpserver.Authenticator
+	// TLSCertFile and TLSKeyFile optionally enable TLS; both are required
+	// together.
+	TLSCertFile string
+	TLSKeyFile  string
+}
+
 // Serve listens on addr and serves the web GUI/API until ctx is cancelled or
 // the listener fails. If ready is non-nil it is called with the bound address.
 func Serve(ctx context.Context, addr string, srv *mcpserver.Server, token string, ready func(net.Addr)) error {
-	ln, err := net.Listen("tcp", addr)
+	return ServeWithOptions(ctx, Options{Addr: addr, Auth: mcpserver.NewSingleToken(token)}, srv, ready)
+}
+
+// ServeWithOptions is Serve with role tokens and optional TLS.
+func ServeWithOptions(ctx context.Context, opts Options, srv *mcpserver.Server, ready func(net.Addr)) error {
+	ln, err := net.Listen("tcp", opts.Addr)
 	if err != nil {
 		return err
 	}
+	tlsConf, err := mcpserver.LoadTLSConfig(opts.TLSCertFile, opts.TLSKeyFile)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	if tlsConf != nil {
+		ln = tls.NewListener(ln, tlsConf)
+	}
 	httpSrv := &http.Server{
-		Handler:           Handler(srv, token),
+		Handler:           HandlerAuth(srv, opts.Auth),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      srv.Timeout() + 30*time.Second,

@@ -281,7 +281,7 @@ func TestMCPCLI(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("restricted stdio serve exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(errBuf.String(), "read-only, 2/12 tools") {
+	if !strings.Contains(errBuf.String(), "read-only, 2/13 tools") {
 		t.Errorf("restricted startup log = %q", errBuf.String())
 	}
 	lines = strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -572,6 +572,24 @@ func main() {
 	if strings.HasPrefix(mode, "doctor fail") {
 		fmt.Fprintln(os.Stderr, "mcpmap test FAILED detail")
 		os.Exit(1)
+	}
+	if mode == "scanjson" {
+		// Minimal JSON scanner reports used by ` + "`agentsec scan`" + ` CLI tests.
+		switch {
+		case base == "agent-preflight" && len(args) > 0 && args[0] == "check":
+			fmt.Println(` + "`" + `{"files":1,"findings":[{"rule_id":"mcp/plaintext-secret","title":"Literal secret","severity":"error","message":"literal secret","suggestion":"use a reference","file":"app/.mcp.json","line":7}]}` + "`" + `)
+		case base == "preflight" && len(args) > 0 && args[0] == "check":
+			fmt.Println(` + "`" + `{"findings":[{"rule_id":"keycloak/bootstrap-admin","title":"Weak bootstrap","severity":"warning","message":"weak password","file":"keycloak/keycloak.env","line":7}]}` + "`" + `)
+		case base == "trustgate":
+			fmt.Println(` + "`" + `{"schema":"trustgate.report/v1","findings":[]}` + "`" + `)
+		case base == "preflight-detect":
+			fmt.Println(` + "`" + `{"schema":"preflight-detect.report/v1","files_scanned":1,"findings":[]}` + "`" + `)
+		case base == "aig":
+			fmt.Println(` + "`" + `{"schema":"agent-identity-graph.report/v1","findings":[]}` + "`" + `)
+		default:
+			fmt.Println(` + "`" + `{"findings":[]}` + "`" + `)
+		}
+		return
 	}
 	if base == "agent-catalog" {
 		if mode == "version" && (len(args) == 0 || args[0] == "--version" || args[0] == "version") {

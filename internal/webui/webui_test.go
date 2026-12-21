@@ -203,7 +203,7 @@ func TestAPIToolsAndCalls(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &meta); err != nil {
 		t.Fatal(err)
 	}
-	if meta.Schema != "agentsec.web.tools/v1" || meta.Version == "" || meta.Workspace != srv.Workspace() || meta.ReadOnly || len(meta.Tools) != 12 || len(meta.Enabled) != 12 {
+	if meta.Schema != "agentsec.web.tools/v1" || meta.Version == "" || meta.Workspace != srv.Workspace() || meta.ReadOnly || len(meta.Tools) != 13 || len(meta.Enabled) != 13 {
 		t.Errorf("api/tools meta = %+v", meta)
 	}
 	if meta.Tools[0].Name != "agentsec_tools" || meta.Tools[0].Annotations == nil || !meta.Tools[0].Annotations.ReadOnlyHint {
@@ -298,7 +298,7 @@ func TestReadOnlyAndToolFiltering(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &meta); err != nil {
 		t.Fatal(err)
 	}
-	if !meta.ReadOnly || len(meta.Tools) != 10 {
+	if !meta.ReadOnly || len(meta.Tools) != 11 {
 		t.Errorf("read-only meta = readOnly %v, %d tools", meta.ReadOnly, len(meta.Tools))
 	}
 	for _, tool := range meta.Tools {
@@ -508,8 +508,12 @@ func TestJobsAPI(t *testing.T) {
 	if resp, _ := do(t, client, http.MethodPost, ts.URL+"/api/jobs/"+created.ID+"/events", "", "", testToken, ""); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("POST events = %d, want 405", resp.StatusCode)
 	}
-	if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/jobs", "", "", testToken, ""); resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Errorf("GET jobs = %d, want 405", resp.StatusCode)
+	resp, body = do(t, client, http.MethodGet, ts.URL+"/api/jobs", "", "", testToken, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"jobs"`) || !strings.Contains(body, `"id":"`+created.ID+`"`) || !strings.Contains(body, `"status":"done"`) {
+		t.Errorf("GET jobs = %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, client, http.MethodGet, ts.URL+"/api/jobs", "", "", "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("GET jobs without token = %d, want 401", resp.StatusCode)
 	}
 
 	for _, tc := range []struct {

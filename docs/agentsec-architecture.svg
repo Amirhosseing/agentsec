@@ -47,7 +47,7 @@
       <text x="904" y="63" font-size="11" fill="#cbd5e1">MCP server</text>
 
       <rect x="982" y="46" width="66" height="26" rx="13" fill="#12233d" stroke="#2b4a75"/>
-      <text x="1015" y="63" text-anchor="middle" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#7dd3fc">v0.5.0</text>
+      <text x="1015" y="63" text-anchor="middle" font-family="'Cascadia Code', Consolas, monospace" font-size="11" fill="#7dd3fc">v0.6.0</text>
 
       <rect x="1056" y="46" width="84" height="26" rx="13" fill="#12233d" stroke="#2b4a75"/>
       <circle cx="1071" cy="59" r="3.2" fill="#34d399"/>

@@ -142,7 +142,7 @@ func TestProtocolBasics(t *testing.T) {
 	if out, _ := rpc(t, s, `{"jsonrpc":"2.0","id":2,"method":"ping"}`); out["result"] == nil {
 		t.Errorf("ping result = %v", out)
 	}
-	if out, _ := rpc(t, s, `{"jsonrpc":"2.0","id":3,"method":"resources/list"}`); out["error"].(map[string]any)["code"].(float64) != -32601 {
+	if out, _ := rpc(t, s, `{"jsonrpc":"2.0","id":3,"method":"bogus/method"}`); out["error"].(map[string]any)["code"].(float64) != -32601 {
 		t.Errorf("unknown method = %v", out)
 	}
 	if out, _ := rpc(t, s, `not json`); out["error"].(map[string]any)["code"].(float64) != -32700 {
@@ -789,7 +789,7 @@ func TestToolFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := list(ro)
-	if len(names) != 10 {
+	if len(names) != 11 {
 		t.Fatalf("read-only tools = %v", names)
 	}
 	for _, n := range names {

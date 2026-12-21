@@ -18,7 +18,7 @@ Hermes Agent supports local **stdio** MCP servers through `mcp_servers` in `~/.h
 
    Then ask Hermes: “Call `agentsec_doctor` and summarize which tools are healthy.” or “Use `agentsec_trustgate_scan` on this repository.”
 
-Hermes applies its own per-server `tools.include` / `tools.exclude` filtering and MCP tool approval rules on top of AgentSec's own allowlist. Keep only the tool names you want in the snippet's `include` list; for a read-only setup add `"--read-only"` to `args` (ten tools remain) or prune the two `agentsec_run_*` tools. The tools carry MCP annotations (`readOnlyHint` on the ten read-only tools, `openWorldHint: false`, `destructiveHint: false`) so read-only calls can be distinguished from the two writing tools.
+Hermes applies its own per-server `tools.include` / `tools.exclude` filtering and MCP tool approval rules on top of AgentSec's own allowlist. Keep only the tool names you want in the snippet's `include` list; for a read-only setup add `"--read-only"` to `args` (eleven tools remain) or prune the two `agentsec_run_*` tools. The tools carry MCP annotations (`readOnlyHint` on the eleven read-only tools, `openWorldHint: false`, `destructiveHint: false`) so read-only calls can be distinguished from the two writing tools.
 
 ## 2. Optional: skill for CLI use
 
