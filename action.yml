@@ -18,9 +18,9 @@ inputs:
     required: false
     default: "."
   version:
-    description: "AgentSec release version whose bundle is downloaded (e.g. 0.6.0). Ignored when bundle-dir is set."
+    description: "AgentSec release version whose bundle is downloaded (e.g. 0.7.0). Ignored when bundle-dir is set."
     required: false
-    default: "0.6.0"
+    default: "0.7.0"
   bundle-dir:
     description: "Path to an already extracted AgentSec bundle directory (skips download; useful for air-gapped or testing setups)."
     required: false
