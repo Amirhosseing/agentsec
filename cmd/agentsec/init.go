@@ -148,6 +148,7 @@ permissions:
   contents: read
   security-events: write
   pull-requests: write
+  attestations: read
 
 jobs:
   scan:

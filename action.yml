@@ -94,6 +94,7 @@ runs:
         INPUT_BASELINE_FILE: ${{ inputs.baseline-file }}
         INPUT_VERIFY_ATTESTATION: ${{ inputs.verify-attestation }}
         INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/scripts/action/scan.mjs"
 
     - name: Upload SARIF to GitHub code scanning

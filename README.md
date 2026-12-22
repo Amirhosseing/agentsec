@@ -342,6 +342,7 @@ permissions:
   contents: read
   security-events: write
   pull-requests: write
+  attestations: read      # lets gh attestation verify read the release's provenance
 jobs:
   scan:
     runs-on: ubuntu-latest
@@ -356,7 +357,7 @@ jobs:
           # baseline-file: agentsec-baseline.json   # optional: fail only on new findings
 ```
 
-Inputs: `path` (default `.`), `version` (default `0.7.0`), `bundle-dir` (use a local extracted bundle instead of downloading), `fail-on` (default `high`), `tools`, `sarif-file` (default `agentsec.sarif`), `report-file` (default `agentsec-report.json`), `baseline-file` (optional previous `agentsec.report/v1` report), `upload-sarif` (default `true`), `verify-attestation` (default `true`; ignored with `bundle-dir`), `comment-pr` (default `true`) and `fail-on-scan-error` (default `true`). Outputs: `exit-code`, `sarif-file`, `report-file` and `comment-url`. The SARIF upload and sticky comment run even when the scan step fails on findings, and the job then fails with the scan's exit code message. `verify-attestation` requires the GitHub CLI (`gh`) on the runner, which GitHub-hosted runners provide.
+Inputs: `path` (default `.`), `version` (default `0.7.0`), `bundle-dir` (use a local extracted bundle instead of downloading), `fail-on` (default `high`), `tools`, `sarif-file` (default `agentsec.sarif`), `report-file` (default `agentsec-report.json`), `baseline-file` (optional previous `agentsec.report/v1` report), `upload-sarif` (default `true`), `verify-attestation` (default `true`; ignored with `bundle-dir`), `comment-pr` (default `true`) and `fail-on-scan-error` (default `true`). Outputs: `exit-code`, `sarif-file`, `report-file` and `comment-url`. The SARIF upload and sticky comment run even when the scan step fails on findings, and the job then fails with the scan's exit code message. `verify-attestation` requires the GitHub CLI (`gh`) on the runner (provided on GitHub-hosted runners) and the `attestations: read` permission so the action-provided `GITHUB_TOKEN` can query attestations; `comment-pr` uses the same token with `pull-requests: write`. Pass `bundle-dir` or set `verify-attestation: "false"` to skip the provenance check.
 
 ### `agentsec verify`, `agentsec init` and `--config`
 
