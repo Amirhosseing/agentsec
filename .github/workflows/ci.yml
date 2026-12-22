@@ -84,7 +84,7 @@ jobs:
           OS="$(go env GOOS)"
           ARCH="$(go env GOARCH)"
           export OS ARCH
-          export VERSION="0.6.0" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
+          export VERSION="0.7.0" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
           bash scripts/build-release.sh
           bash scripts/bundle-tools.sh --os "$OS" --arch "$ARCH" --bundle-dir dist/bundle
           EXT=""
@@ -108,9 +108,9 @@ jobs:
           "$AS" doctor --require-all | tee doctor.txt
           grep -q "passed=8 failed=0 missing=0 total=8" doctor.txt
           grep -q "status: OK" doctor.txt
-      - name: Offline end-to-end smoke test (8 tools, 3 recipes, synthetic fixtures)
+      - name: Offline end-to-end smoke test (8 tools, 4 recipes, synthetic fixtures)
         run: bash scripts/smoke-test.sh dist/bundle
-      - name: MCP server smoke test (stdio + Streamable HTTP, 31 checks)
+      - name: MCP server smoke test (stdio + Streamable HTTP, 32 checks)
         run: python scripts/mcp-smoke-test.py dist/bundle
       - name: Official Python MCP SDK conformance test (2.4.0)
         if: runner.os == 'Linux'
@@ -140,7 +140,7 @@ jobs:
           grep -q '"rule_id": "AIG-001"' action-agentsec-report.json
           grep -q '"fingerprint": "' action-agentsec-report.json
           echo "GitHub Action produced SARIF + JSON reports from examples/fixtures"
-      - name: GitHub Action runner test (mock GitHub API: PR comment + baseline re-run)
+      - name: GitHub Action runner test (mock GitHub API - PR comment + baseline re-run)
         if: runner.os == 'Linux'
         run: python scripts/action/test-action.py dist/bundle
       - name: Quickstart from the assembled bundle + SBOM sanity check
