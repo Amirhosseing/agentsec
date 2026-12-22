@@ -25,6 +25,7 @@ Usage:
   agentsec mcp help
 
 Serve flags:
+  --config FILE      JSON config file; flags given on the command line override it
   --stdio            use the stdio transport (default when --http is not set)
   --http ADDR        listen for Streamable HTTP MCP requests at http://ADDR/mcp
   --workspace DIR    directory tools may access; every tool path is relative to it (default ".")
@@ -172,6 +173,48 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	tokensFileSet := false
 	tlsCertPath := ""
 	tlsKeyPath := ""
+	rest, cfgPath, cfgErr := extractConfigFlag(rest)
+	if cfgErr != nil {
+		fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", cfgErr)
+		return 1
+	}
+	if cfgPath != "" {
+		cfg, err := loadServerConfig(cfgPath)
+		if err != nil {
+			fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", err)
+			return 1
+		}
+		if cfg.Workspace != "" {
+			workspace = cfg.Workspace
+		}
+		if cfg.HTTP != "" {
+			httpAddr, httpSet = strings.TrimSpace(cfg.HTTP), true
+		}
+		if cfg.ReadOnly != nil {
+			readOnly = *cfg.ReadOnly
+		}
+		allowTools = append([]string(nil), cfg.Tools...)
+		if cfg.TokenFile != "" {
+			tokenFileFlag, tokenFileSet = cfg.TokenFile, true
+		}
+		if cfg.TokensFile != "" {
+			tokensFile, tokensFileSet = cfg.TokensFile, true
+		}
+		tlsCertPath, tlsKeyPath = cfg.TLSCert, cfg.TLSKey
+		if cfg.Timeout != "" {
+			d, _ := time.ParseDuration(strings.TrimSpace(cfg.Timeout))
+			timeout = d
+		}
+		if cfg.BinDir != "" {
+			opts.BinDir = cfg.BinDir
+		}
+		if cfg.AuditLog != "" {
+			auditLogPath = cfg.AuditLog
+		}
+		if cfg.RateLimit != nil {
+			rateLimit = *cfg.RateLimit
+		}
+	}
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		name := a
@@ -200,6 +243,7 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				fmt.Fprintln(env.stderr, "agentsec: mcp serve: --tools requires a comma-separated list of tool names")
 				return 1
 			}
+			allowTools = nil
 			for _, part := range strings.Split(val, ",") {
 				if name := strings.TrimSpace(part); name != "" {
 					allowTools = append(allowTools, name)

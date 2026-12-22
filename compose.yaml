@@ -10,7 +10,7 @@
 # required because the container listens on 0.0.0.0 inside its own network.
 services:
   agentsec:
-    image: ghcr.io/amirhosseing/agentsec:0.6.0
+    image: ghcr.io/amirhosseing/agentsec:0.7.0
     build: .
     ports:
       - "127.0.0.1:8080:8080"

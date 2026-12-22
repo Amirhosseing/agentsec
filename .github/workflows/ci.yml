@@ -51,7 +51,7 @@ jobs:
         run: |
           node --check internal/webui/static/app.js
           node --check scripts/action/scan.mjs
-          python3 -m py_compile scripts/mcp-smoke-test.py scripts/mcp-sdk-test.py scripts/make-sbom.py
+          python3 -m py_compile scripts/mcp-smoke-test.py scripts/mcp-sdk-test.py scripts/make-sbom.py scripts/action/test-action.py
           rm -rf scripts/__pycache__
       - name: Bounded fuzz runs (JSON-RPC, path confinement, resource URIs)
         run: |
@@ -135,9 +135,14 @@ jobs:
           test -s action-agentsec-report.json
           grep -q '"version": "2.1.0"' action-agentsec.sarif
           grep -q '"ruleId": "preflight-detect:PD-008"' action-agentsec.sarif
+          grep -q '"partialFingerprints"' action-agentsec.sarif
           grep -q '"schema": "agentsec.report/v1"' action-agentsec-report.json
           grep -q '"rule_id": "AIG-001"' action-agentsec-report.json
+          grep -q '"fingerprint": "' action-agentsec-report.json
           echo "GitHub Action produced SARIF + JSON reports from examples/fixtures"
+      - name: GitHub Action runner test (mock GitHub API: PR comment + baseline re-run)
+        if: runner.os == 'Linux'
+        run: python scripts/action/test-action.py dist/bundle
       - name: Quickstart from the assembled bundle + SBOM sanity check
         run: |
           set -euo pipefail

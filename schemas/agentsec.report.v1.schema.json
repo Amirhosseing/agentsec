@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Amirhosseing/agentsec/schemas/agentsec.report.v1.schema.json",
+  "title": "AgentSec unified scan report (agentsec.report/v1)",
+  "description": "Normalised report emitted by `agentsec scan`, the `agentsec_scan` MCP tool and the AgentSec GitHub Action. Additive fields may be introduced in future minor versions; consumers should ignore unknown properties.",
+  "type": "object",
+  "required": ["schema", "version", "generated_at", "root", "fail_on", "summary", "tools", "findings"],
+  "properties": {
+    "schema": { "const": "agentsec.report/v1" },
+    "version": { "type": "string", "description": "AgentSec version that produced the report." },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "root": { "type": "string", "description": "Absolute path of the scanned directory." },
+    "fail_on": { "enum": ["critical", "high", "medium", "low", "info", "none"] },
+    "summary": {
+      "type": "object",
+      "required": ["tools_run", "tools_no_targets", "tools_missing", "tools_error", "findings", "critical", "high", "medium", "low", "info", "max_severity", "fail_on", "exit_code"],
+      "properties": {
+        "tools_run": { "type": "integer", "minimum": 0 },
+        "tools_no_targets": { "type": "integer", "minimum": 0 },
+        "tools_missing": { "type": "integer", "minimum": 0 },
+        "tools_error": { "type": "integer", "minimum": 0 },
+        "findings": { "type": "integer", "minimum": 0, "description": "Displayed findings (after baseline/changed-only filtering)." },
+        "critical": { "type": "integer", "minimum": 0 },
+        "high": { "type": "integer", "minimum": 0 },
+        "medium": { "type": "integer", "minimum": 0 },
+        "low": { "type": "integer", "minimum": 0 },
+        "info": { "type": "integer", "minimum": 0 },
+        "max_severity": { "enum": ["none", "info", "low", "medium", "high", "critical"] },
+        "fail_on": { "enum": ["critical", "high", "medium", "low", "info", "none"] },
+        "exit_code": { "enum": [0, 1, 2], "description": "0 clean, 2 findings at/above fail_on (new findings only when a baseline is used), 1 scanner/setup error." }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "description": "Present when --baseline / baseline was supplied.",
+      "required": ["baseline_findings", "new", "existing", "fixed", "new_critical", "new_high", "new_medium", "new_low", "new_info", "new_max_severity"],
+      "properties": {
+        "baseline_findings": { "type": "integer", "minimum": 0 },
+        "new": { "type": "integer", "minimum": 0 },
+        "existing": { "type": "integer", "minimum": 0 },
+        "fixed": { "type": "integer", "minimum": 0 },
+        "new_critical": { "type": "integer", "minimum": 0 },
+        "new_high": { "type": "integer", "minimum": 0 },
+        "new_medium": { "type": "integer", "minimum": 0 },
+        "new_low": { "type": "integer", "minimum": 0 },
+        "new_info": { "type": "integer", "minimum": 0 },
+        "new_max_severity": { "enum": ["none", "info", "low", "medium", "high", "critical"] }
+      }
+    },
+    "changed_only": {
+      "type": "object",
+      "description": "Present when --changed-only / changed_only was supplied.",
+      "required": ["since", "files"],
+      "properties": {
+        "since": { "type": "string" },
+        "files": { "type": "array", "items": { "type": "string" } },
+        "truncated": { "type": "boolean" },
+        "dropped_findings": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "status", "exit_code", "findings", "duration_ms"],
+        "properties": {
+          "name": { "enum": ["agent-preflight", "preflight", "trustgate", "preflight-detect", "aig"] },
+          "status": { "enum": ["ran", "no_targets", "missing", "error"] },
+          "exit_code": { "type": "integer" },
+          "findings": { "type": "integer", "minimum": 0, "description": "Displayed findings for this scanner." },
+          "targets": { "type": "integer", "minimum": 0 },
+          "duration_ms": { "type": "integer", "minimum": 0 },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["tool", "rule_id", "severity", "fingerprint"],
+        "properties": {
+          "tool": { "type": "string" },
+          "rule_id": { "type": "string" },
+          "title": { "type": "string" },
+          "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
+          "message": { "type": "string" },
+          "file": { "type": "string", "description": "Workspace-relative POSIX path." },
+          "line": { "type": "integer", "minimum": 1 },
+          "suggestion": { "type": "string" },
+          "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Stable finding fingerprint (tool, rule_id, file, message, title)." },
+          "status": { "enum": ["new", "existing"], "description": "Present only when a baseline is used." }
+        }
+      }
+    }
+  }
+}

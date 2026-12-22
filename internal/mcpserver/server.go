@@ -725,6 +725,18 @@ func (s *Server) toolDefs() []ToolDef {
 					"type":        "string",
 					"description": "Optional trustgate context JSON file inside the workspace (branches, environments).",
 				},
+				"baseline": map[string]any{
+					"type":        "string",
+					"description": "Optional previous agentsec.report/v1 JSON file inside the workspace: findings are marked new/existing and only new findings can make the scan exit 2.",
+				},
+				"changed_only": map[string]any{
+					"type":        "boolean",
+					"description": "When true, keep only findings in files changed in git since \"since\" (plus untracked files). The scan root must be inside a git repository.",
+				},
+				"since": map[string]any{
+					"type":        "string",
+					"description": "Git commit/ref for changed_only (default HEAD). Requires changed_only.",
+				},
 			}),
 			OutputSchema: outputSchema(),
 			Annotations:  annotationsFor("Run the full AgentSec scan", true),
@@ -1122,12 +1134,15 @@ func (s *Server) toolDoctor(ctx context.Context, rawArgs json.RawMessage) CallRe
 func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResult {
 	const toolName = "agentsec_scan"
 	var args struct {
-		Path    string   `json:"path"`
-		FailOn  string   `json:"fail_on"`
-		Format  string   `json:"format"`
-		Tools   []string `json:"tools"`
-		Repo    string   `json:"repo"`
-		Context string   `json:"context"`
+		Path        string   `json:"path"`
+		FailOn      string   `json:"fail_on"`
+		Format      string   `json:"format"`
+		Tools       []string `json:"tools"`
+		Repo        string   `json:"repo"`
+		Context     string   `json:"context"`
+		Baseline    string   `json:"baseline"`
+		ChangedOnly bool     `json:"changed_only"`
+		Since       string   `json:"since"`
 	}
 	if err := decodeArgs(rawArgs, &args); err != nil {
 		return errorResult(toolName, "invalid arguments: "+err.Error())
@@ -1168,6 +1183,17 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 			return errorResult(toolName, "context: "+err.Error())
 		}
 	}
+	baselineAbs := ""
+	if strings.TrimSpace(args.Baseline) != "" {
+		baselineAbs, _, err = s.resolveExisting(args.Baseline, false)
+		if err != nil {
+			return errorResult(toolName, "baseline: "+err.Error())
+		}
+	}
+	since := strings.TrimSpace(args.Since)
+	if since != "" && !args.ChangedOnly {
+		return errorResult(toolName, "since requires changed_only")
+	}
 	report, err := scan.Run(ctx, scan.Options{
 		Root:             rootAbs,
 		FailOn:           failOn,
@@ -1180,8 +1206,11 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		Exec: func(execCtx context.Context, res toolset.Resolved, stepArgs []string, dir string) (string, string, int) {
 			return s.exec(execCtx, res, stepArgs, dir)
 		},
-		DataDir:  toolset.DataDir,
-		Progress: func(line string) { emitProgress(ctx, line) },
+		DataDir:      toolset.DataDir,
+		Progress:     func(line string) { emitProgress(ctx, line) },
+		BaselineFile: baselineAbs,
+		ChangedOnly:  args.ChangedOnly,
+		Since:        since,
 	})
 	if err != nil {
 		return errorResult(toolName, err.Error())

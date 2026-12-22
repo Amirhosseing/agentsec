@@ -23,6 +23,6 @@ CGO_ENABLED=0 GOOS="$OS" GOARCH="$ARCH" go build -trimpath \
 # bundle so the archive README links and examples/quickstart.* work after
 # extraction.
 cp README.md LICENSE "$OUT_DIR/"
-rm -rf "$OUT_DIR/docs" "$OUT_DIR/examples" "$OUT_DIR/integrations"
-cp -R docs examples integrations "$OUT_DIR/"
+rm -rf "$OUT_DIR/docs" "$OUT_DIR/examples" "$OUT_DIR/integrations" "$OUT_DIR/schemas"
+cp -R docs examples integrations schemas "$OUT_DIR/"
 echo "built agentsec ${VERSION} for ${OS}/${ARCH} -> $OUT_DIR/agentsec${ext}"

@@ -19,6 +19,7 @@ type SARIFDocument struct {
 type SARIFRun struct {
 	Tool              SARIFTool               `json:"tool"`
 	AutomationDetails *SARIFAutomationDetails `json:"automationDetails,omitempty"`
+	Properties        map[string]any          `json:"properties,omitempty"`
 	Results           []SARIFResult           `json:"results"`
 	Invocations       []SARIFInvocation       `json:"invocations,omitempty"`
 }
@@ -63,12 +64,20 @@ type SARIFMessage struct {
 
 // SARIFResult is one finding.
 type SARIFResult struct {
-	RuleID     string          `json:"ruleId"`
-	RuleIndex  int             `json:"ruleIndex"`
-	Level      string          `json:"level"`
-	Message    SARIFMessage    `json:"message"`
-	Locations  []SARIFLocation `json:"locations,omitempty"`
-	Properties map[string]any  `json:"properties,omitempty"`
+	RuleID              string             `json:"ruleId"`
+	RuleIndex           int                `json:"ruleIndex"`
+	Level               string             `json:"level"`
+	Message             SARIFMessage       `json:"message"`
+	Locations           []SARIFLocation    `json:"locations,omitempty"`
+	PartialFingerprints map[string]string  `json:"partialFingerprints,omitempty"`
+	Suppressions        []SARIFSuppression `json:"suppressions,omitempty"`
+	Properties          map[string]any     `json:"properties,omitempty"`
+}
+
+// SARIFSuppression marks a result already present in the baseline report.
+type SARIFSuppression struct {
+	Kind          string `json:"kind"`
+	Justification string `json:"justification,omitempty"`
 }
 
 // SARIFLocation points at a source file.
@@ -174,6 +183,15 @@ func SARIF(r Report) SARIFDocument {
 				"severity": f.Severity,
 			},
 		}
+		if f.Fingerprint != "" {
+			res.PartialFingerprints = map[string]string{"agentsec/v1": f.Fingerprint}
+		}
+		if f.Status != "" {
+			res.Properties["baselineStatus"] = f.Status
+		}
+		if f.Status == "existing" {
+			res.Suppressions = []SARIFSuppression{{Kind: "external", Justification: "finding present in the baseline report"}}
+		}
 		if f.File != "" {
 			loc := SARIFLocation{PhysicalLocation: SARIFPhysicalLocation{
 				ArtifactLocation: SARIFArtifactLocation{URI: sarifURI(f.File)},
@@ -208,6 +226,20 @@ func SARIF(r Report) SARIFDocument {
 			}},
 		}},
 	}
+	runProps := map[string]any{"failOn": r.FailOn, "findings": r.Summary.Findings, "exitCode": r.Summary.ExitCode}
+	if r.Baseline != nil {
+		runProps["baseline"] = map[string]any{
+			"baselineFindings": r.Baseline.BaselineFindings,
+			"new":              r.Baseline.New,
+			"existing":         r.Baseline.Existing,
+			"fixed":            r.Baseline.Fixed,
+			"newMaxSeverity":   r.Baseline.NewMaxSeverity,
+		}
+	}
+	if r.ChangedOnly != nil {
+		runProps["changedOnly"] = map[string]any{"since": r.ChangedOnly.Since, "files": len(r.ChangedOnly.Files), "droppedFindings": r.ChangedOnly.DroppedFindings}
+	}
+	doc.Runs[0].Properties = runProps
 	return doc
 }
 

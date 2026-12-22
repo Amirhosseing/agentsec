@@ -340,6 +340,27 @@ def test_stdio(as_binary, work):
             fail("scan findings missing %s: %s" % (want, sorted(rule_tools)))
     ok("agentsec_scan: 3 scanners merged, %d findings (%d critical), exit_code=2, report parsed" % (scan_summary["findings"], scan_summary["critical"]))
 
+    # --- scan baseline mode: empty baseline marks everything new; reusing the
+    # previous report as baseline marks findings existing and exits 0 ---
+    bl_new = client.call("agentsec_scan", {"path": ".", "tools": ["agent-preflight"], "baseline": "scan-baseline-empty.json"})
+    bl_sc = check_structured(bl_new, 2)
+    bl_rep = bl_sc["report"]
+    if (bl_new.get("isError") or bl_rep.get("baseline", {}).get("new") != 4 or bl_rep.get("baseline", {}).get("existing") != 0
+            or any(f.get("status") != "new" or len(f.get("fingerprint", "")) != 32 for f in bl_rep["findings"])):
+        fail("scan baseline (empty): " + json.dumps(bl_rep)[:700])
+    with open(os.path.join(work, "scan-previous.json"), "w", encoding="utf-8") as fh:
+        json.dump(bl_rep, fh)
+    bl_old = client.call("agentsec_scan", {"path": ".", "tools": ["agent-preflight"], "baseline": "scan-previous.json"})
+    bl_sc2 = check_structured(bl_old, 0)
+    bl_rep2 = bl_sc2["report"]
+    if (bl_old.get("isError") or bl_rep2.get("baseline", {}).get("new") != 0 or bl_rep2.get("baseline", {}).get("existing") != 4
+            or any(f.get("status") != "existing" for f in bl_rep2["findings"])):
+        fail("scan baseline (previous): " + json.dumps(bl_rep2)[:700])
+    bl_sarif = client.call("agentsec_scan", {"path": ".", "tools": ["agent-preflight"], "baseline": "scan-previous.json", "format": "sarif"})
+    if bl_sarif.get("isError") or '"suppressions"' not in bl_sarif["content"][0]["text"] or '"partialFingerprints"' not in bl_sarif["content"][0]["text"]:
+        fail("scan baseline SARIF: " + json.dumps(bl_sarif)[:600])
+    ok("agentsec_scan baseline: empty baseline -> 4 new exit 2; previous report -> 0 new / 4 existing exit 0; SARIF suppressions")
+
     # --- MCP resources and prompts ---
     res_list = client.request("resources/list")
     resources = {r["uri"]: r for r in res_list.get("resources", [])}
@@ -613,6 +634,8 @@ def main():
             os.path.join(share, "preflight-detect", "fixtures", "benign", "claude-dev-workflow.jsonl"),
             os.path.join(work, "benign.jsonl"),
         )
+        with open(os.path.join(work, "scan-baseline-empty.json"), "w", encoding="utf-8") as fh:
+            json.dump({"schema": "agentsec.report/v1", "findings": []}, fh)
         # Build a real AgentIR case from the bundled synthetic demo home.
         collect = subprocess.run(
             [as_binary, "agentir", "collect", "--home", os.path.join(share, "agentir", "examples", "demo", "home"),

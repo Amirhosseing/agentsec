@@ -44,7 +44,8 @@ for req in \
 done
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+OUT="$(mktemp -d)"
+trap 'rm -rf "$WORK" "$OUT"' EXIT
 cp -R "$ROOT/examples/fixtures/." "$WORK/"
 cd "$WORK"
 
@@ -90,20 +91,39 @@ grep -q 'status: OK' doctor.txt || fail "doctor status"
 ok "doctor --require-all passed 8/8"
 
 step "unified offline scan (agentsec scan report + SARIF)"
-expect_exit 2 as scan . --format json --output scan-report.json --sarif-output scan.sarif >scan.out 2>scan.log
-grep -q '"schema": "agentsec.report/v1"' scan-report.json || fail "scan report schema missing"
-grep -q '"fail_on": "high"' scan-report.json || fail "scan report fail_on missing"
-grep -q '"name": "aig"' scan-report.json || fail "scan report missing aig scanner"
-grep -q '"tool": "preflight-detect"' scan-report.json || fail "scan report missing preflight-detect findings"
-grep -q '"rule_id": "PD-008"' scan-report.json || fail "scan report missing PD-008"
-grep -q '"rule_id": "AIG-001"' scan-report.json || fail "scan report missing AIG-001"
-grep -q '"version": "2.1.0"' scan.sarif || fail "scan SARIF version missing"
-grep -q '"ruleId": "preflight-detect:PD-008"' scan.sarif || fail "scan SARIF missing prefixed PD-008 rule"
-grep -q '"ruleId": "aig:AIG-001"' scan.sarif || fail "scan SARIF missing prefixed AIG-001 rule"
-grep -q '"level": "error"' scan.sarif || fail "scan SARIF missing error level"
-grep -q 'report written to scan-report.json' scan.out || fail "scan output summary missing"
-grep -q 'SARIF written to scan.sarif' scan.log || fail "scan SARIF note missing"
+expect_exit 2 as scan . --format json --output "$OUT/scan-report.json" --sarif-output "$OUT/scan.sarif" >scan.out 2>scan.log
+grep -q '"schema": "agentsec.report/v1"' "$OUT/scan-report.json" || fail "scan report schema missing"
+grep -q '"fail_on": "high"' "$OUT/scan-report.json" || fail "scan report fail_on missing"
+grep -q '"name": "aig"' "$OUT/scan-report.json" || fail "scan report missing aig scanner"
+grep -q '"tool": "preflight-detect"' "$OUT/scan-report.json" || fail "scan report missing preflight-detect findings"
+grep -q '"rule_id": "PD-008"' "$OUT/scan-report.json" || fail "scan report missing PD-008"
+grep -q '"rule_id": "AIG-001"' "$OUT/scan-report.json" || fail "scan report missing AIG-001"
+grep -q '"fingerprint": "' "$OUT/scan-report.json" || fail "scan report missing finding fingerprints"
+grep -q '"version": "2.1.0"' "$OUT/scan.sarif" || fail "scan SARIF version missing"
+grep -q '"ruleId": "preflight-detect:PD-008"' "$OUT/scan.sarif" || fail "scan SARIF missing prefixed PD-008 rule"
+grep -q '"ruleId": "aig:AIG-001"' "$OUT/scan.sarif" || fail "scan SARIF missing prefixed AIG-001 rule"
+grep -q '"level": "error"' "$OUT/scan.sarif" || fail "scan SARIF missing error level"
+grep -q '"partialFingerprints"' "$OUT/scan.sarif" || fail "scan SARIF missing partialFingerprints"
+grep -q 'report written to' scan.out || fail "scan output summary missing"
+grep -q 'SARIF written to' scan.log || fail "scan SARIF note missing"
 ok "agentsec scan: unified agent-preflight/preflight/trustgate/preflight-detect/aig report + SARIF written, exit 2"
+
+expect_exit 0 as scan . --format json --baseline "$OUT/scan-report.json" --output "$OUT/scan-baseline.json" --sarif-output "$OUT/scan-baseline.sarif" --fail-on high >scan-baseline.out 2>scan-baseline.err
+grep -q '"new": 0' "$OUT/scan-baseline.json" || fail "baseline scan reported new findings"
+grep -q '"existing": 32' "$OUT/scan-baseline.json" || fail "baseline scan existing count != 32"
+grep -q '"fixed": 0' "$OUT/scan-baseline.json" || fail "baseline scan fixed count != 0"
+grep -q '"status": "existing"' "$OUT/scan-baseline.json" || fail "baseline findings not marked existing"
+grep -q '"suppressions"' "$OUT/scan-baseline.sarif" || fail "baseline SARIF missing suppressions"
+ok "agentsec scan --baseline: re-run marks 32 findings existing, 0 new, exit 0, SARIF suppressions"
+
+step "bundle integrity verification (agentsec verify)"
+as verify "$BUNDLE" >verify.txt
+grep -q 'verified 9/9 files against sbom.cdx.json' verify.txt || fail "agentsec verify failed: $(cat verify.txt)"
+as verify "$BUNDLE" --json >verify.json
+grep -q '"schema": "agentsec.verify/v1"' verify.json || fail "verify JSON schema missing"
+grep -q '"ok": true' verify.json || fail "verify JSON ok != true"
+grep -q '"failed": 0' verify.json || fail "verify JSON failed != 0"
+ok "agentsec verify: 9/9 bundle files match sbom.cdx.json (SHA-256 + size)"
 
 step "mcpmap offline plan (zero target requests)"
 as mcpmap plan --scope mcpmap/scope.yaml --passive-fixture mcpmap/passive-fixture.json \
@@ -191,6 +211,22 @@ as catalog stats --catalog catalog.json >restats.txt
 grep -q 'Agents: 6' restats.txt || fail "catalog re-import changed agent count"
 grep -q 'MCP servers: 6' restats.txt || fail "catalog re-import changed MCP count"
 ok "catalog recipe: 3 sources merged into 6 agents + 6 MCP servers; re-import idempotent"
+
+step "recipe: agentsec run pipeline (mcpmap plan -> aig build -> catalog import/stats)"
+as run pipeline mcpmap/scope.yaml mcpmap/passive-fixture.json --out-dir pipeline-out >pipeline.out 2>pipeline.log
+grep -q '\[1/4\] agentsec mcpmap plan --scope mcpmap/scope.yaml --save-inventory pipeline-out/mcpmap-inventory.json --passive-fixture mcpmap/passive-fixture.json' pipeline.log \
+  || fail "pipeline step 1 not printed"
+grep -q '\[2/4\] agentsec aig build --mcpmap pipeline-out/mcpmap-inventory.json -o pipeline-out/snapshot.json' pipeline.log \
+  || fail "pipeline step 2 not printed"
+grep -q '\[3/4\] agentsec catalog import --catalog pipeline-out/catalog.json pipeline-out/mcpmap-inventory.json pipeline-out/snapshot.json' pipeline.log \
+  || fail "pipeline step 3 not printed"
+grep -q '\[4/4\] agentsec catalog stats --catalog pipeline-out/catalog.json' pipeline.log \
+  || fail "pipeline step 4 not printed"
+grep -q 'Sources: 2' pipeline.out || fail "pipeline catalog stats sources != 2"
+for f in pipeline-out/mcpmap-inventory.json pipeline-out/snapshot.json pipeline-out/catalog.json; do
+  [ -s "$f" ] || fail "pipeline recipe did not write $f"
+done
+ok "pipeline recipe: mcpmap plan -> aig build -> catalog import + stats"
 
 step "recipe: agentsec run incident"
 as run incident case-demo --out-dir incident >recipe-incident.out 2>recipe-incident.log

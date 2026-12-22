@@ -1,10 +1,12 @@
 name: "AgentSec Scan"
 description: >-
   Run the unified offline AgentSec scan (agent-preflight, preflight, trustgate,
-  preflight-detect and aig analyze) over a repository and upload a merged
-  SARIF 2.1.0 report to GitHub code scanning. No network access is used by the
-  scanners; the action downloads the pinned AgentSec release bundle once
-  (verified against checksums.txt) unless bundle-dir is provided.
+  preflight-detect and aig analyze) over a repository, upload a merged SARIF
+  2.1.0 report to GitHub code scanning and post a sticky findings comment on
+  pull requests. No network access is used by the scanners; the action
+  downloads the pinned AgentSec release bundle once (verified against
+  checksums.txt and GitHub build-provenance attestations) unless bundle-dir is
+  provided.
 author: "Amirhosseing"
 branding:
   icon: "shield"
@@ -39,6 +41,18 @@ inputs:
     description: "Path for the JSON agentsec.report/v1 report, relative to the workspace."
     required: false
     default: "agentsec-report.json"
+  baseline-file:
+    description: "Optional previous agentsec.report/v1 JSON report: findings already in it are marked existing and only new findings fail the scan."
+    required: false
+    default: ""
+  verify-attestation:
+    description: "Verify the downloaded release archive with 'gh attestation verify' before running it (ignored when bundle-dir is set)."
+    required: false
+    default: "true"
+  comment-pr:
+    description: "Post/update a sticky findings summary comment on pull requests (requires pull-requests: write)."
+    required: false
+    default: "true"
   upload-sarif:
     description: "Upload the SARIF report with github/codeql-action/upload-sarif (requires security-events: write)."
     required: false
@@ -58,6 +72,9 @@ outputs:
   report-file:
     description: "Path of the JSON report, relative to the workspace."
     value: ${{ steps.scan.outputs.report-file }}
+  comment-url:
+    description: "HTML URL of the sticky pull request comment that was created or updated (empty when no comment was posted)."
+    value: ${{ steps.scan.outputs.comment-url }}
 
 runs:
   using: "composite"
@@ -74,6 +91,9 @@ runs:
         INPUT_TOOLS: ${{ inputs.tools }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_REPORT_FILE: ${{ inputs.report-file }}
+        INPUT_BASELINE_FILE: ${{ inputs.baseline-file }}
+        INPUT_VERIFY_ATTESTATION: ${{ inputs.verify-attestation }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
       run: node "$GITHUB_ACTION_PATH/scripts/action/scan.mjs"
 
     - name: Upload SARIF to GitHub code scanning

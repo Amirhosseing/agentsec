@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Composite GitHub Action runner for Amirhosseing/agentsec.
 //
-// Downloads (and SHA-256 verifies) the pinned release bundle for the runner
-// platform, runs `agentsec scan` with JSON + SARIF outputs, writes a job
-// summary and exposes step outputs. Zero npm dependencies; Node 20+.
+// Downloads (and SHA-256 + provenance verifies) the pinned release bundle for
+// the runner platform, runs `agentsec scan` with JSON + SARIF outputs, writes a
+// job summary and optional sticky PR comment, and exposes step outputs.
+// Zero npm dependencies; Node 20+.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -20,6 +21,12 @@ const failOn = (env.INPUT_FAIL_ON || "high").trim();
 const tools = (env.INPUT_TOOLS || "").trim();
 const sarifRel = (env.INPUT_SARIF_FILE || "agentsec.sarif").trim();
 const reportRel = (env.INPUT_REPORT_FILE || "agentsec-report.json").trim();
+const baselineRel = (env.INPUT_BASELINE_FILE || "").trim();
+const verifyAttestation = String(env.INPUT_VERIFY_ATTESTATION ?? "true").trim().toLowerCase() !== "false";
+const commentPr = String(env.INPUT_COMMENT_PR ?? "true").trim().toLowerCase() !== "false";
+const apiUrl = (env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+const repository = env.GITHUB_REPOSITORY || "";
+const ghToken = env.GITHUB_TOKEN || "";
 
 function log(msg) {
   process.stdout.write(msg + "\n");
@@ -99,6 +106,29 @@ function sha256File(file) {
   return hash.digest("hex");
 }
 
+function verifyProvenance(archive, asset) {
+  if (!verifyAttestation) return;
+  log(`Verifying GitHub build-provenance attestation for ${asset} (gh attestation verify)`);
+  const childEnv = { ...process.env };
+  if (!childEnv.GH_TOKEN && childEnv.GITHUB_TOKEN) childEnv.GH_TOKEN = childEnv.GITHUB_TOKEN;
+  const res = spawnSync("gh", ["attestation", "verify", archive, "--repo", "Amirhosseing/agentsec"], {
+    encoding: "utf8",
+    env: childEnv,
+    maxBuffer: 16 << 20,
+  });
+  if (res.error) {
+    throw new Error(
+      `verify-attestation needs the GitHub CLI (gh) and network access (${res.error.message}); ` +
+        `set verify-attestation: false or pass bundle-dir to skip`,
+    );
+  }
+  if (res.status !== 0) {
+    const tail = String(res.stderr || res.stdout || "").trim().split(/\r?\n/).slice(-6).join(" | ");
+    throw new Error(`gh attestation verify failed for ${asset} (exit ${res.status}): ${tail}`);
+  }
+  log("Build-provenance attestation verified");
+}
+
 async function ensureBundle() {
   if (bundleDirInput) {
     const dir = path.resolve(workspace, bundleDirInput);
@@ -136,6 +166,7 @@ async function ensureBundle() {
     const got = sha256File(archive);
     if (got !== want) throw new Error(`SHA-256 mismatch for ${asset}: got ${got}, want ${want}`);
     log(`Verified ${asset} (sha256 ${got.slice(0, 16)}…)`);
+    verifyProvenance(archive, asset);
 
     const extractDir = path.join(tmp, "extract");
     fs.mkdirSync(extractDir, { recursive: true });
@@ -162,16 +193,21 @@ async function ensureBundle() {
   }
 }
 
-function writeSummary(reportRelPath, exitCode) {
-  if (!env.GITHUB_STEP_SUMMARY) return;
-  let report;
+function readReport(reportPath) {
   try {
-    report = JSON.parse(fs.readFileSync(reportRelPath, "utf8"));
+    return JSON.parse(fs.readFileSync(reportPath, "utf8"));
   } catch {
-    return;
+    return null;
   }
+}
+
+function buildSummaryMarkdown(report, exitCode) {
   const lines = [];
   lines.push("### AgentSec scan", "");
+  if (!report) {
+    lines.push(`AgentSec scan finished with exit code ${exitCode}, but no JSON report was written.`, "");
+    return lines.join("\n");
+  }
   lines.push("| Scanner | Status | Findings |", "|---|---|---|");
   for (const t of report.tools || []) {
     lines.push(`| ${t.name} | ${t.status} | ${t.findings} |`);
@@ -182,17 +218,96 @@ function writeSummary(reportRelPath, exitCode) {
     `**${s.findings} findings** (critical ${s.critical}, high ${s.high}, medium ${s.medium}, low ${s.low}, info ${s.info}) · ` +
       `max severity: ${s.max_severity} · fail-on: ${s.fail_on} · exit code: ${exitCode}`,
   );
-  lines.push("");
-  if ((report.findings || []).length > 0) {
-    lines.push("Top findings:", "");
-    for (const f of report.findings.slice(0, 15)) {
-      const loc = f.file ? ` (${f.file}${f.line ? ":" + f.line : ""})` : "";
-      lines.push(`- **[${f.severity}]** \`${f.tool}\` ${f.rule_id}: ${f.title || f.message}${loc}`);
-    }
-    if (report.findings.length > 15) lines.push(`- … and ${report.findings.length - 15} more (see the SARIF/JSON report)`);
+  if (report.baseline) {
+    const b = report.baseline;
     lines.push("");
+    lines.push(
+      `Baseline: **${b.new} new**, ${b.existing} existing, ${b.fixed} fixed (baseline had ${b.baseline_findings} findings; new max severity: ${b.new_max_severity}).`,
+    );
   }
-  fs.appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+  if (report.changed_only) {
+    const c = report.changed_only;
+    lines.push(`Changed-only since \`${c.since}\`: ${c.files.length} changed file(s), ${c.dropped_findings} finding(s) outside changed files dropped.`);
+  }
+  const findings = report.findings || [];
+  if (findings.length > 0) {
+    lines.push("", "Findings:", "");
+    for (const f of findings.slice(0, 15)) {
+      const loc = f.file ? ` (${f.file}${f.line ? ":" + f.line : ""})` : "";
+      const tag = f.status === "new" ? " **[new]**" : f.status === "existing" ? " _(existing)_" : "";
+      lines.push(`- **[${f.severity}]**${tag} \`${f.tool}\` ${f.rule_id}: ${f.title || f.message}${loc}`);
+    }
+    if (findings.length > 15) lines.push(`- … and ${findings.length - 15} more (see the SARIF/JSON report)`);
+  }
+  lines.push("", "_Generated by [AgentSec](https://github.com/Amirhosseing/agentsec)._", "");
+  return lines.join("\n");
+}
+
+function prNumberFromEvent() {
+  if (!env.GITHUB_EVENT_PATH || !fs.existsSync(env.GITHUB_EVENT_PATH)) return null;
+  try {
+    const ev = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+    if (ev.pull_request && typeof ev.pull_request.number === "number") return ev.pull_request.number;
+    if (typeof ev.number === "number" && ["pull_request", "pull_request_target"].includes(env.GITHUB_EVENT_NAME || "")) return ev.number;
+  } catch {
+    /* ignore malformed event payloads */
+  }
+  return null;
+}
+
+async function postPrComment(markdown) {
+  if (!commentPr) {
+    log("PR comment disabled (comment-pr: false)");
+    return;
+  }
+  const eventName = env.GITHUB_EVENT_NAME || "";
+  if (!["pull_request", "pull_request_target"].includes(eventName)) {
+    log(`PR comment skipped (event ${eventName || "unknown"} is not a pull request)`);
+    return;
+  }
+  const pr = prNumberFromEvent();
+  if (!pr || !repository || !ghToken) {
+    log("::warning::agentsec: PR comment skipped (missing pull request number, repository or token)");
+    return;
+  }
+  const base = `${apiUrl}/repos/${repository}`;
+  const headers = {
+    Authorization: `Bearer ${ghToken}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "agentsec-action",
+    "Content-Type": "application/json",
+  };
+  const marker = "<!-- agentsec-scan -->";
+  const body = `${marker}\n${markdown}`;
+  try {
+    let existing = null;
+    for (let page = 1; page <= 5 && !existing; page++) {
+      const res = await fetch(`${base}/issues/${pr}/comments?per_page=100&page=${page}`, { headers });
+      if (!res.ok) throw new Error(`list comments returned HTTP ${res.status}`);
+      const comments = await res.json();
+      if (!Array.isArray(comments) || comments.length === 0) break;
+      existing =
+        comments.find(
+          (c) => c && c.user && c.user.login === "github-actions[bot]" && typeof c.body === "string" && c.body.includes(marker),
+        ) || null;
+    }
+    if (existing) {
+      const res = await fetch(`${base}/issues/comments/${existing.id}`, { method: "PATCH", headers, body: JSON.stringify({ body }) });
+      if (!res.ok) throw new Error(`update comment returned HTTP ${res.status}`);
+      const updated = await res.json();
+      setOutput("comment-url", updated.html_url || "");
+      log(`Updated sticky PR comment ${updated.html_url || existing.id}`);
+    } else {
+      const res = await fetch(`${base}/issues/${pr}/comments`, { method: "POST", headers, body: JSON.stringify({ body }) });
+      if (!res.ok) throw new Error(`create comment returned HTTP ${res.status}`);
+      const created = await res.json();
+      setOutput("comment-url", created.html_url || "");
+      log(`Posted PR comment ${created.html_url || ""}`);
+    }
+  } catch (err) {
+    log(`::warning::agentsec: could not post PR comment: ${err.message}`);
+  }
 }
 
 async function main() {
@@ -203,6 +318,7 @@ async function main() {
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
   const args = ["scan", inputPath, "--format", "json", "--output", reportPath, "--sarif-output", sarifPath, "--fail-on", failOn];
   if (tools) args.push("--tools", tools);
+  if (baselineRel) args.push("--baseline", path.resolve(workspace, baselineRel));
   log(`Running: ${path.basename(bin)} ${args.join(" ")}`);
   const res = spawnSync(bin, args, { cwd: workspace, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (res.stdout) process.stdout.write(res.stdout);
@@ -214,7 +330,10 @@ async function main() {
   setOutput("sarif-file", sarifRel);
   setOutput("report-file", reportRel);
   setOutput("sarif-written", sarifWritten ? "true" : "false");
-  writeSummary(reportPath, exitCode);
+  const report = readReport(reportPath);
+  const markdown = buildSummaryMarkdown(report, exitCode);
+  if (env.GITHUB_STEP_SUMMARY && report) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, markdown + "\n");
+  await postPrComment(markdown);
   log(`AgentSec scan finished with exit code ${exitCode} (0 clean, 2 findings at/above ${failOn}, 1 scanner error)`);
   process.exit(exitCode);
 }

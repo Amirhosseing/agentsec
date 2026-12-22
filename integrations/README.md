@@ -63,12 +63,12 @@ The official image `ghcr.io/amirhosseing/agentsec` bundles the eight tools, `age
 ```sh
 # MCP over Streamable HTTP from the image (Hermes/OpenClaw can also run stdio via docker run -i)
 docker run --rm -p 127.0.0.1:8765:8765 -e AGENTSEC_MCP_TOKEN="$(openssl rand -hex 32)" \
-  -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.6.0 \
+  -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.7.0 \
   mcp serve --http 0.0.0.0:8765 --workspace /workspace
 
 # Web GUI instead of an agent connector
 docker run --rm -p 127.0.0.1:8080:8080 -e AGENTSEC_WEB_TOKEN="$(openssl rand -hex 32)" \
-  -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.6.0
+  -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.7.0
 ```
 
 See [`docs/web.md`](../docs/web.md) for the full Docker/Compose guide and flags.

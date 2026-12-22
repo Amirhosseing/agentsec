@@ -53,6 +53,39 @@ func TestRecipeBuilds(t *testing.T) {
 	if _, ok := Lookup("nope"); ok {
 		t.Error("unknown recipe resolved")
 	}
+
+	pl, ok := Lookup("pipeline")
+	if !ok {
+		t.Fatal("pipeline recipe missing")
+	}
+	if _, err := pl.Build([]string{"scope.yaml"}, ""); err == nil || !strings.Contains(err.Error(), "--out-dir DIR is required for pipeline") {
+		t.Errorf("pipeline without out-dir err = %v", err)
+	}
+	if _, err := pl.Build(nil, "out"); err == nil {
+		t.Error("pipeline without scope should fail")
+	}
+	if _, err := pl.Build([]string{"scope.yaml", "fixture.json", "extra"}, "out"); err == nil {
+		t.Error("pipeline with too many args should fail")
+	}
+	steps, err = pl.Build([]string{"scope.yaml", "passive.json"}, "out/dir")
+	if err != nil || len(steps) != 4 {
+		t.Fatalf("pipeline steps = %v, %v", steps, err)
+	}
+	wantSteps := []string{
+		"agentsec mcpmap plan --scope scope.yaml --save-inventory out/dir/mcpmap-inventory.json --passive-fixture passive.json",
+		"agentsec aig build --mcpmap out/dir/mcpmap-inventory.json -o out/dir/snapshot.json",
+		"agentsec catalog import --catalog out/dir/catalog.json out/dir/mcpmap-inventory.json out/dir/snapshot.json",
+		"agentsec catalog stats --catalog out/dir/catalog.json",
+	}
+	for i, want := range wantSteps {
+		if got := FormatStep(steps[i]); got != want {
+			t.Errorf("pipeline step %d = %q, want %q", i, got, want)
+		}
+	}
+	steps, err = pl.Build([]string{"scope.yaml"}, "out")
+	if err != nil || len(steps) != 4 || steps[0].Args[len(steps[0].Args)-1] != "out/mcpmap-inventory.json" {
+		t.Errorf("pipeline minimal = %+v, %v", steps, err)
+	}
 	if FormatStep(Step{ToolName: "x", Args: []string{"a b", "", "plain"}}) != `agentsec x "a b" "" plain` {
 		t.Errorf("quote formatting = %q", FormatStep(Step{ToolName: "x", Args: []string{"a b", "", "plain"}}))
 	}

@@ -27,6 +27,7 @@ Usage:
   agentsec web help
 
 Serve flags:
+  --config FILE      JSON config file; flags given on the command line override it
   --listen ADDR      listen address (default "127.0.0.1:8080")
   --workspace DIR    directory tools may access; every action path is relative to it (default ".")
   --read-only        expose only the eleven read-only tools (hide catalog/incident writes)
@@ -108,6 +109,48 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	tokensFileSet := false
 	tlsCertPath := ""
 	tlsKeyPath := ""
+	rest, cfgPath, cfgErr := extractConfigFlag(rest)
+	if cfgErr != nil {
+		fmt.Fprintf(env.stderr, "agentsec: web: %v\n", cfgErr)
+		return 1
+	}
+	if cfgPath != "" {
+		cfg, err := loadServerConfig(cfgPath)
+		if err != nil {
+			fmt.Fprintf(env.stderr, "agentsec: web: %v\n", err)
+			return 1
+		}
+		if cfg.Workspace != "" {
+			workspace = cfg.Workspace
+		}
+		if cfg.Listen != "" {
+			listen = cfg.Listen
+		}
+		if cfg.ReadOnly != nil {
+			readOnly = *cfg.ReadOnly
+		}
+		allowTools = append([]string(nil), cfg.Tools...)
+		if cfg.TokenFile != "" {
+			tokenFileFlag, tokenFileSet = cfg.TokenFile, true
+		}
+		if cfg.TokensFile != "" {
+			tokensFile, tokensFileSet = cfg.TokensFile, true
+		}
+		tlsCertPath, tlsKeyPath = cfg.TLSCert, cfg.TLSKey
+		if cfg.Timeout != "" {
+			d, _ := time.ParseDuration(strings.TrimSpace(cfg.Timeout))
+			timeout = d
+		}
+		if cfg.BinDir != "" {
+			opts.BinDir = cfg.BinDir
+		}
+		if cfg.AuditLog != "" {
+			auditLogPath = cfg.AuditLog
+		}
+		if cfg.RateLimit != nil {
+			rateLimit = *cfg.RateLimit
+		}
+	}
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		name := a
@@ -130,6 +173,7 @@ func cmdWeb(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				fmt.Fprintln(env.stderr, "agentsec: web: --tools requires a comma-separated list of tool names")
 				return 1
 			}
+			allowTools = nil
 			for _, part := range strings.Split(val, ",") {
 				if t := strings.TrimSpace(part); t != "" {
 					allowTools = append(allowTools, t)

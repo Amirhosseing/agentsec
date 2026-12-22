@@ -242,10 +242,48 @@ func TestScanToolAndProgressNotifications(t *testing.T) {
 	if !found {
 		t.Errorf("trustgate scan args not found in %+v", *calls)
 	}
+	// Baseline mode: an empty baseline marks every finding new; re-using the
+	// previous report as baseline marks findings existing and exits 0.
+	mustWrite(t, filepath.Join(ws, "baseline-empty.json"), `{"schema":"agentsec.report/v1","findings":[]}`)
+	res = callTool(t, s, "agentsec_scan", map[string]any{"tools": []string{"aig"}, "baseline": "baseline-empty.json"})
+	if res.IsError {
+		t.Fatalf("baseline scan error: %s", res.Content[0].Text)
+	}
+	sc = res.StructuredContent.(map[string]any)
+	repMap := sc["report"].(map[string]any)
+	if sc["exit_code"].(float64) != 2 {
+		t.Errorf("baseline scan exit = %v", sc["exit_code"])
+	}
+	bd := repMap["baseline"].(map[string]any)
+	if bd["baseline_findings"].(float64) != 0 || bd["new"].(float64) != 1 || bd["existing"].(float64) != 0 || bd["fixed"].(float64) != 0 {
+		t.Errorf("baseline diff = %v", bd)
+	}
+	if f0 := repMap["findings"].([]any)[0].(map[string]any); f0["status"] != "new" || len(f0["fingerprint"].(string)) != 32 {
+		t.Errorf("baseline finding = %v", f0)
+	}
+	prevJSON, _ := json.Marshal(repMap)
+	mustWrite(t, filepath.Join(ws, "previous.json"), string(prevJSON))
+	res = callTool(t, s, "agentsec_scan", map[string]any{"tools": []string{"aig"}, "baseline": "previous.json"})
+	if res.IsError {
+		t.Fatalf("previous baseline scan error: %s", res.Content[0].Text)
+	}
+	sc = res.StructuredContent.(map[string]any)
+	repMap = sc["report"].(map[string]any)
+	bd = repMap["baseline"].(map[string]any)
+	if sc["exit_code"].(float64) != 0 || bd["new"].(float64) != 0 || bd["existing"].(float64) != 1 {
+		t.Errorf("existing baseline scan = exit %v baseline %v", sc["exit_code"], bd)
+	}
+	// SARIF carries partialFingerprints and suppressions for existing findings.
+	sarifRes := callTool(t, s, "agentsec_scan", map[string]any{"tools": []string{"aig"}, "baseline": "previous.json", "format": "sarif"})
+	if sarifRes.IsError || !strings.Contains(sarifRes.Content[0].Text, `"partialFingerprints"`) || !strings.Contains(sarifRes.Content[0].Text, `"suppressions"`) {
+		t.Errorf("baseline sarif missing fingerprints/suppressions: %s", sarifRes.Content[0].Text[:min(300, len(sarifRes.Content[0].Text))])
+	}
+
 	// Validation errors.
 	for _, bad := range []map[string]any{
 		{"format": "html"}, {"fail_on": "severe"}, {"tools": []string{"catalog"}}, {"tools": []string{""}},
 		{"path": "missing"}, {"path": "../escape"}, {"repo": "not-a-repo"}, {"context": "missing.json"}, {"unknown": 1},
+		{"baseline": "missing.json"}, {"since": "HEAD"},
 	} {
 		if r := callTool(t, s, "agentsec_scan", bad); !r.IsError {
 			t.Errorf("scan args %v should fail: %s", bad, r.Content[0].Text)

@@ -399,7 +399,7 @@ func TestRoleAuthAndMetricsAPI(t *testing.T) {
 }
 
 func TestRateLimitMetric(t *testing.T) {
-	srv, err := mcpserver.New(mcpserver.Options{Workspace: t.TempDir(), BinDir: t.TempDir(), Timeout: 5 * time.Second, RateLimit: 1})
+	srv, err := mcpserver.New(mcpserver.Options{Workspace: t.TempDir(), BinDir: t.TempDir(), Timeout: 5 * time.Second, RateLimit: 0.001})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,9 @@ Flags:
   --output FILE           write the formatted report to FILE instead of stdout
   --sarif-output FILE     also write a merged SARIF 2.1.0 report to FILE
   --fail-on SEV           exit 2 when findings reach SEV: critical, high (default), medium, low, info or none
+  --baseline FILE         previous agentsec.report/v1 JSON: mark findings new/existing and fail only on new findings
+  --changed-only          keep only findings in files changed since --since (plus untracked files); requires a git checkout
+  --since REF             git commit/ref for --changed-only (default HEAD, i.e. working tree changes)
   --tools A,B             restrict scanners (default: all five)
   --repo OWNER/REPO       trustgate repository identity (default: derived from .git/config origin)
   --trustgate-context FILE  trustgate context JSON (branches, environments)
@@ -48,6 +51,9 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	failOn := ""
 	repo := ""
 	contextPath := ""
+	baselinePath := ""
+	changedOnly := false
+	since := ""
 	timeout := 2 * time.Minute
 	var toolList []string
 	var toolsSet bool
@@ -90,6 +96,22 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			failOn = val
+		case "--baseline":
+			val, ok := mcpFlagValue(args, &i, "--baseline")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: scan: --baseline requires a previous report JSON file")
+				return 1
+			}
+			baselinePath = val
+		case "--changed-only":
+			changedOnly = true
+		case "--since":
+			val, ok := mcpFlagValue(args, &i, "--since")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: scan: --since requires a git ref or commit")
+				return 1
+			}
+			since = strings.TrimSpace(val)
 		case "--tools":
 			val, ok := mcpFlagValue(args, &i, "--tools")
 			if !ok || strings.TrimSpace(val) == "" {
@@ -167,6 +189,10 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 			return 1
 		}
 	}
+	if since != "" && !changedOnly {
+		fmt.Fprintln(env.stderr, "agentsec: scan: --since requires --changed-only")
+		return 1
+	}
 	if opts.BinDir == "" {
 		opts.BinDir = os.Getenv("AGENTSEC_BIN_DIR")
 	}
@@ -190,6 +216,9 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		Timeout:          timeout,
 		Resolve:          resolve,
 		Exec:             execFn,
+		BaselineFile:     baselinePath,
+		ChangedOnly:      changedOnly,
+		Since:            since,
 	})
 	if err != nil {
 		fmt.Fprintf(env.stderr, "agentsec: scan: %v\n", err)

@@ -28,6 +28,15 @@ func Text(r Report) string {
 		}
 		fmt.Fprintf(&b, "  %-16s %s\n", tr.Name, label)
 	}
+	if r.ChangedOnly != nil {
+		fmt.Fprintf(&b, "\nchanged-only since %s: %d changed file(s), %d finding(s) outside changed files dropped\n",
+			r.ChangedOnly.Since, len(r.ChangedOnly.Files), r.ChangedOnly.DroppedFindings)
+	}
+	if r.Baseline != nil {
+		bd := r.Baseline
+		fmt.Fprintf(&b, "\nbaseline: %d baseline finding(s) · new %d (critical %d, high %d, medium %d, low %d, info %d; max %s) · existing %d · fixed %d\n",
+			bd.BaselineFindings, bd.New, bd.NewCritical, bd.NewHigh, bd.NewMedium, bd.NewLow, bd.NewInfo, bd.NewMaxSeverity, bd.Existing, bd.Fixed)
+	}
 	if len(r.Findings) > 0 {
 		fmt.Fprintf(&b, "\nfindings (%d):\n", len(r.Findings))
 		for _, f := range r.Findings {
@@ -38,7 +47,14 @@ func Text(r Report) string {
 					loc += fmt.Sprintf(":%d", f.Line)
 				}
 			}
-			fmt.Fprintf(&b, "  [%s] %s %s  %s\n", f.Severity, f.Tool, f.RuleID, f.Title)
+			statusTag := ""
+			switch f.Status {
+			case "new":
+				statusTag = " [new]"
+			case "existing":
+				statusTag = " [existing]"
+			}
+			fmt.Fprintf(&b, "  [%s]%s %s %s  %s\n", f.Severity, statusTag, f.Tool, f.RuleID, f.Title)
 			if f.Message != "" {
 				fmt.Fprintf(&b, "      %s\n", oneLine(f.Message, 300))
 			}
@@ -55,7 +71,11 @@ func Text(r Report) string {
 		s.Findings, s.Critical, s.High, s.Medium, s.Low, s.Info, s.MaxSeverity)
 	switch s.ExitCode {
 	case 2:
-		fmt.Fprintf(&b, "exit code: 2 (findings at or above %s)\n", r.FailOn)
+		if r.Baseline != nil {
+			fmt.Fprintf(&b, "exit code: 2 (new findings at or above %s)\n", r.FailOn)
+		} else {
+			fmt.Fprintf(&b, "exit code: 2 (findings at or above %s)\n", r.FailOn)
+		}
 	case 1:
 		if s.ToolsError > 0 {
 			fmt.Fprintln(&b, "exit code: 1 (one or more scanners failed)")
@@ -71,8 +91,15 @@ func Text(r Report) string {
 // OneLine renders the one-line summary used when a report is written to a file.
 func OneLine(r Report) string {
 	s := r.Summary
-	return fmt.Sprintf("agentsec scan: %d findings (critical %d, high %d, medium %d, low %d, info %d), max severity %s, exit %d",
+	line := fmt.Sprintf("agentsec scan: %d findings (critical %d, high %d, medium %d, low %d, info %d), max severity %s, exit %d",
 		s.Findings, s.Critical, s.High, s.Medium, s.Low, s.Info, s.MaxSeverity, s.ExitCode)
+	if r.Baseline != nil {
+		line += fmt.Sprintf("; baseline: %d new, %d existing, %d fixed", r.Baseline.New, r.Baseline.Existing, r.Baseline.Fixed)
+	}
+	if r.ChangedOnly != nil {
+		line += fmt.Sprintf("; changed-only since %s (%d file(s))", r.ChangedOnly.Since, len(r.ChangedOnly.Files))
+	}
+	return line
 }
 
 func oneLine(s string, max int) string {

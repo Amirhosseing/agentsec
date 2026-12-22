@@ -75,18 +75,32 @@ type Options struct {
 	DataDir func(res toolset.Resolved) string
 	// MaxSnapshots caps how many AIG snapshots are analysed. Default 16.
 	MaxSnapshots int
+	// BaselineFile optionally points at a previous agentsec.report/v1 JSON
+	// report. Findings present in it are marked "existing" and only new
+	// findings can make the scan exit 2.
+	BaselineFile string
+	// ChangedOnly restricts findings to files changed since Since (plus
+	// untracked files) when the scan root is inside a git repository. Findings
+	// without a file path are always kept.
+	ChangedOnly bool
+	// Since is the git commit/ref for ChangedOnly (default "HEAD").
+	Since string
+	// ChangedFilesFn overrides git-based change detection (used by tests).
+	ChangedFilesFn func(root, since string) ([]string, error)
 }
 
 // Finding is one normalised security finding from any scanner.
 type Finding struct {
-	Tool       string `json:"tool"`
-	RuleID     string `json:"rule_id"`
-	Title      string `json:"title,omitempty"`
-	Severity   string `json:"severity"` // critical, high, medium, low, info
-	Message    string `json:"message,omitempty"`
-	File       string `json:"file,omitempty"` // workspace-relative, forward slashes
-	Line       int    `json:"line,omitempty"`
-	Suggestion string `json:"suggestion,omitempty"`
+	Tool        string `json:"tool"`
+	RuleID      string `json:"rule_id"`
+	Title       string `json:"title,omitempty"`
+	Severity    string `json:"severity"` // critical, high, medium, low, info
+	Message     string `json:"message,omitempty"`
+	File        string `json:"file,omitempty"` // workspace-relative, forward slashes
+	Line        int    `json:"line,omitempty"`
+	Suggestion  string `json:"suggestion,omitempty"`
+	Fingerprint string `json:"fingerprint"`
+	Status      string `json:"status,omitempty"` // new | existing (only with a baseline)
 }
 
 // ToolResult reports what happened for one scanner.
@@ -119,14 +133,16 @@ type Summary struct {
 
 // Report is the agentsec.report/v1 document.
 type Report struct {
-	Schema      string       `json:"schema"`
-	Version     string       `json:"version"`
-	GeneratedAt string       `json:"generated_at"`
-	Root        string       `json:"root"`
-	FailOn      string       `json:"fail_on"`
-	Summary     Summary      `json:"summary"`
-	Tools       []ToolResult `json:"tools"`
-	Findings    []Finding    `json:"findings"`
+	Schema      string           `json:"schema"`
+	Version     string           `json:"version"`
+	GeneratedAt string           `json:"generated_at"`
+	Root        string           `json:"root"`
+	FailOn      string           `json:"fail_on"`
+	Summary     Summary          `json:"summary"`
+	Baseline    *BaselineDiff    `json:"baseline,omitempty"`
+	ChangedOnly *ChangedOnlyInfo `json:"changed_only,omitempty"`
+	Tools       []ToolResult     `json:"tools"`
+	Findings    []Finding        `json:"findings"`
 }
 
 var (
@@ -268,6 +284,42 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		contextAbs = c
 	}
 
+	var (
+		baselineSet   map[string]bool
+		baselineCount int
+	)
+	if strings.TrimSpace(opts.BaselineFile) != "" {
+		bs, bc, err := LoadBaseline(opts.BaselineFile)
+		if err != nil {
+			return Report{}, err
+		}
+		baselineSet, baselineCount = bs, bc
+	}
+	var (
+		changedSet map[string]bool
+		changed    []string
+		sinceUsed  string
+	)
+	if opts.ChangedOnly {
+		sinceUsed = strings.TrimSpace(opts.Since)
+		if sinceUsed == "" {
+			sinceUsed = "HEAD"
+		}
+		fn := opts.ChangedFilesFn
+		if fn == nil {
+			fn = GitChangedFiles
+		}
+		files, err := fn(absRoot, sinceUsed)
+		if err != nil {
+			return Report{}, err
+		}
+		changed = append([]string(nil), files...)
+		changedSet = make(map[string]bool, len(files))
+		for _, f := range files {
+			changedSet[normalizeRelPath(f)] = true
+		}
+	}
+
 	progress := func(format string, args ...any) {
 		if opts.Progress != nil {
 			opts.Progress(fmt.Sprintf(format, args...))
@@ -309,6 +361,49 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		case StatusError:
 			progress("[scan] %s: error: %s", toolName, tr.Message)
 		}
+	}
+
+	// Fingerprints are computed on the full result before any filtering so
+	// baseline "fixed" counts compare against everything that was scanned.
+	ensureFingerprints(report.Findings)
+	fullFindings := append([]Finding(nil), report.Findings...)
+	if baselineSet != nil {
+		// Mark statuses on the full result first; statistics are computed on
+		// the displayed (possibly changed-only filtered) findings below.
+		for i := range report.Findings {
+			if baselineSet[report.Findings[i].Fingerprint] {
+				report.Findings[i].Status = "existing"
+			} else {
+				report.Findings[i].Status = "new"
+			}
+		}
+	}
+	if changedSet != nil {
+		filtered, dropped := filterChanged(report.Findings, changedSet)
+		report.Findings = filtered
+		info := &ChangedOnlyInfo{Since: sinceUsed, Files: changed, DroppedFindings: dropped}
+		if len(info.Files) > maxChangedFilesListed {
+			info.Files = info.Files[:maxChangedFilesListed]
+			info.Truncated = true
+		}
+		if info.Files == nil {
+			info.Files = []string{}
+		}
+		report.ChangedOnly = info
+		progress("[scan] changed-only since %s: %d file(s), %d finding(s) outside changed files dropped", sinceUsed, len(changed), dropped)
+	}
+	if baselineSet != nil {
+		report.Baseline = applyBaseline(report.Findings, baselineSet, baselineCount, fullFindings)
+		// applyBaseline sets Status; existing/new markers survive filtering.
+		progress("[scan] baseline: %d new, %d existing, %d fixed", report.Baseline.New, report.Baseline.Existing, report.Baseline.Fixed)
+	}
+	// Tool finding counts reflect the displayed findings.
+	perTool := map[string]int{}
+	for _, f := range report.Findings {
+		perTool[f.Tool]++
+	}
+	for i := range report.Tools {
+		report.Tools[i].Findings = perTool[report.Tools[i].Name]
 	}
 
 	summarize(&report)
@@ -353,7 +448,9 @@ func summarize(report *Report) {
 	case s.ToolsRun == 0 && s.ToolsNoTargets == 0:
 		// Every selected scanner was missing: setup failure rather than clean.
 		s.ExitCode = 1
-	case report.FailOn != "none" && s.Findings > 0 && Rank(s.MaxSeverity) >= Rank(report.FailOn):
+	case report.Baseline != nil && report.FailOn != "none" && report.Baseline.New > 0 && Rank(report.Baseline.NewMaxSeverity) >= Rank(report.FailOn):
+		s.ExitCode = 2
+	case report.Baseline == nil && report.FailOn != "none" && s.Findings > 0 && Rank(s.MaxSeverity) >= Rank(report.FailOn):
 		s.ExitCode = 2
 	default:
 		s.ExitCode = 0
@@ -381,6 +478,7 @@ type jsonFinding struct {
 	File           string           `json:"file"`
 	Line           int              `json:"line"`
 	Workflow       string           `json:"workflow"`
+	Path           []string         `json:"path"`
 	Events         []map[string]any `json:"events"`
 }
 
@@ -529,13 +627,22 @@ func runTrustgate(ctx context.Context, opts *Options, absRoot string, res toolse
 	tr.Status = StatusRan
 	findings := make([]Finding, 0, len(raw))
 	for _, jf := range raw {
+		file := jf.Workflow
+		if file == "" {
+			for _, seg := range jf.Path {
+				if strings.HasPrefix(seg, "workflow:") {
+					file = strings.TrimPrefix(seg, "workflow:")
+					break
+				}
+			}
+		}
 		findings = append(findings, Finding{
 			Tool:       "trustgate",
 			RuleID:     firstNonEmpty(jf.RuleID, jf.ID),
 			Title:      jf.Title,
 			Severity:   NormalizeSeverity(jf.Severity),
 			Message:    jf.Message,
-			File:       relPath(absRoot, jf.Workflow),
+			File:       relPath(absRoot, file),
 			Suggestion: jf.Recommendation,
 		})
 	}

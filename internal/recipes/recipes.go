@@ -73,6 +73,33 @@ var Registry = []Recipe{
 		},
 	},
 	{
+		Name:        "pipeline",
+		Description: "Plan an MCPMap inventory, build an AIG snapshot from it, import both into a catalog and print stats",
+		Build: func(args []string, outDir string) ([]Step, error) {
+			if len(args) < 1 || len(args) > 2 {
+				return nil, fmt.Errorf("usage: agentsec run pipeline <mcpmap-scope> [passive-fixture] --out-dir DIR")
+			}
+			if strings.TrimSpace(outDir) == "" {
+				return nil, fmt.Errorf("--out-dir DIR is required for pipeline (mcpmap-inventory.json, snapshot.json and catalog.json are written there)")
+			}
+			scope := args[0]
+			trimmed := strings.TrimRight(outDir, "/\\")
+			inventory := trimmed + "/mcpmap-inventory.json"
+			snapshot := trimmed + "/snapshot.json"
+			catalog := trimmed + "/catalog.json"
+			planArgs := []string{"plan", "--scope", scope, "--save-inventory", inventory}
+			if len(args) == 2 && args[1] != "" && args[1] != "-" {
+				planArgs = append(planArgs, "--passive-fixture", args[1])
+			}
+			return []Step{
+				{ToolName: "mcpmap", Args: planArgs},
+				{ToolName: "aig", Args: []string{"build", "--mcpmap", inventory, "-o", snapshot}},
+				{ToolName: "catalog", Args: []string{"import", "--catalog", catalog, inventory, snapshot}},
+				{ToolName: "catalog", Args: []string{"stats", "--catalog", catalog}},
+			}, nil
+		},
+	},
+	{
 		Name:        "validate-preflight",
 		Description: "Run agent-preflight check on a path and optionally show catalog stats for an existing catalog",
 		Build: func(args []string, outDir string) ([]Step, error) {

@@ -13,6 +13,33 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Shell completion (`agentsec completions bash|zsh|fish|powershell`).
 - Windows arm64 bundle when all tools publish that asset.
 
+## [0.7.0] - 2026-12-22
+
+CI-grade scanning (baseline diff, changed-only, fingerprints and SARIF suppressions), GitHub Action v2 (provenance verification, sticky PR comments), `agentsec init`, `agentsec verify`, `--config` files and a `pipeline` recipe.
+
+### Added
+
+- **`agentsec scan` v2 (baseline + changed-only):**
+  - Every finding now carries a stable `fingerprint` (32-hex SHA-256 over tool, rule id, file, message and title — line numbers and scanner versions excluded) and, with a baseline, `status: "new" | "existing"`.
+  - `--baseline FILE` loads a previous `agentsec.report/v1` JSON report (legacy reports without fingerprints are supported): findings present in it are marked `existing` and only **new** findings can make the scan exit 2. Reports add a `baseline` block (`baseline_findings, new, existing, fixed, new_critical..new_info, new_max_severity`), text output annotates `[new]`/`[existing]` and prints the baseline line, and per-tool finding counts reflect displayed findings.
+  - `--changed-only [--since REF]` (default `HEAD`) filters findings to files changed in git since the ref plus untracked files (findings without a file path are always kept); reports add `changed_only: {since, files[], truncated?, dropped_findings}`. `--since` requires `--changed-only`.
+  - **SARIF 2.1.0**: results carry `partialFingerprints` (`agentsec/v1`), existing findings get external `suppressions` (`kind: "external"`), and run `properties` record baseline/changed-only counters and exit code. TrustGate findings without a `workflow` field now derive their file from the `workflow:` entry in the `path` chain, improving locations and changed-only filtering.
+  - New `internal/scan` baseline/changed-only helpers (`FingerprintOf`, `LoadBaseline`, `GitChangedFiles`, `applyBaseline`, `filterChanged`) and flag validation; CLI/MCP flags `--baseline`, `--changed-only`, `--since` (`baseline`, `changed_only`, `since` on `agentsec_scan`).
+- **GitHub Action v2** (`action.yml`, `scripts/action/scan.mjs`):
+  - **Provenance verification:** downloaded release archives are verified with `gh attestation verify <archive> --repo Amirhosseing/agentsec` in addition to the `checksums.txt` SHA-256 check (`verify-attestation` input, default `true`; skipped with `bundle-dir`).
+  - **Sticky PR comment:** on `pull_request`/`pull_request_target` events the runner creates or updates (marker `<!-- agentsec-scan -->`, bot-authored) a summary comment with scanner table, severity counts, baseline new/existing/fixed line, top findings (`[new]`/`(existing)` markers) and a link footer via the GitHub REST API (`GITHUB_API_URL`-aware, paginated, PATCH on re-run); `comment-pr` input (default `true`), `comment-url` output, non-fatal `::warning::` on API failure.
+  - New inputs `baseline-file` (adds `--baseline`), `verify-attestation`, `comment-pr`; outputs gain `comment-url`. `scripts/action/test-action.py` (3 scenarios against a mock GitHub API: PR POST, baseline re-run PATCH, push skips comments) runs in CI.
+- **`agentsec verify [bundle-dir]`:** offline check of the agentsec launcher and all eight tool binaries against `sbom.cdx.json` (SHA-256 + size), failing closed on mismatches, missing files, invalid/unsafe SBOM entries (`../` bundle-binary paths) and malformed SBOMs; `--json` emits `agentsec.verify/v1`, `--sbom FILE` overrides the SBOM path.
+- **`agentsec init [dir] [--force]`:** scaffolds `.agentsec/config.json`, `.agentsec/tokens.json` (random `operator` + `ci-viewer` tokens, mode 0600, never printed), `.agentsec/.gitignore`, `.agentsec/README.md` and `.github/workflows/agentsec.yml` (pinned checkout + `Amirhosseing/agentsec@v0.7.0` with SARIF upload, PR comments and attestation verification); refuses to overwrite existing files unless `--force`.
+- **`--config FILE` for `agentsec web` and `agentsec mcp serve`:** JSON config (`workspace, listen, http, read_only, tools, token_file, tokens_file, tls_cert, tls_key, timeout, bin_dir, audit_log, rate_limit`) with unknown-key rejection, token/TLS consistency checks and CLI-flag override precedence; `--config` can appear anywhere.
+- **`pipeline` recipe:** `agentsec run pipeline <mcpmap-scope> [passive-fixture] --out-dir DIR` chains `mcpmap plan --save-inventory` → `aig build --mcpmap` → `catalog import` → `catalog stats`.
+- **Tests and CI:** new `internal/scan/baseline_test.go` (fingerprints, baseline classification/legacy reports/exit policy, SARIF suppressions/partialFingerprints, changed-only filtering with a real temp git repo, trustgate path-chain files, guard against stray filesystem-root git repos); `cmd/agentsec/v070_test.go` (scan CLI baseline/changed-only, verify, init, config precedence + mcp stdio config, pipeline errors); MCP `agentsec_scan` baseline tests; recipe tests; `scripts/mcp-smoke-test.py` 31 → **32 checks** (baseline mode); `scripts/smoke-test.sh` 15 → **18 checks** (baseline re-run, `agentsec verify` 9/9, `pipeline`); CI runs the Action runner integration test.
+
+### Changed
+
+- Version bumped to **0.7.0**; Dockerfile default `VERSION`, `compose.yaml` and docs use `ghcr.io/amirhosseing/agentsec:0.7.0`.
+- README updated (scan flags/report/SARIF/exit semantics, Action v2 inputs/outputs/example, `agentsec verify`/`init`/`--config`, pipeline recipe, counts, fixed stale "MCP transport does not terminate TLS" limits bullet); `docs/web.md` documents `--config` and `agentsec init`.
+
 ## [0.6.0] - 2026-12-21
 
 Unified offline `agentsec scan` with SARIF 2.1.0 and a GitHub Action, remote-ready hardening (TLS, named viewer/operator role tokens, audit attribution, Prometheus metrics), and MCP/Web GUI depth (progress notifications, resources, prompts, resumable SSE jobs, file preview, fuzzing and official SDK conformance in CI).
@@ -218,7 +245,8 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.4.0
