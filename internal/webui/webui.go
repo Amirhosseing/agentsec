@@ -656,12 +656,38 @@ func authorize(w http.ResponseWriter, r *http.Request, auth *mcpserver.Authentic
 		}
 		return p, true
 	}
-	if origin := r.Header.Get("Origin"); origin != "" && !loopbackOrigin(origin) && !sameHostOrigin(origin, r.Host) {
+	if origin := r.Header.Get("Origin"); origin != "" && !loopbackOrigin(origin) {
 		drainRequestBody(w, r)
 		writeError(w, http.StatusForbidden, "forbidden origin")
 		return mcpserver.Principal{}, false
 	}
+	// Loopback-only mode is only safe if the request is actually addressed to a
+	// loopback host. A browser page on an attacker-controlled domain can resolve
+	// that domain to 127.0.0.1 (DNS rebinding) and send Host/Origin matching the
+	// rebindable name, so accepting an arbitrary Host here would let it drive the
+	// local operator API. Reject any non-loopback Host when no token is set.
+	if !loopbackHost(r.Host) {
+		drainRequestBody(w, r)
+		writeError(w, http.StatusForbidden, "forbidden host")
+		return mcpserver.Principal{}, false
+	}
 	return mcpserver.AnonymousPrincipal(), true
+}
+
+// loopbackHost reports whether a Host header names a loopback address (with an
+// optional port). localhost and *.localhost are accepted alongside 127.0.0.0/8
+// and ::1.
+func loopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // drainRequestBody consumes a bounded POST body before an early error response
@@ -685,14 +711,6 @@ func loopbackOrigin(origin string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-func sameHostOrigin(origin, host string) bool {
-	u, err := url.Parse(origin)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return false
-	}
-	return strings.EqualFold(u.Host, host)
 }
 
 // Options configures the web server listener.
