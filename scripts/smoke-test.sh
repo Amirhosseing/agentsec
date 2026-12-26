@@ -210,7 +210,8 @@ expect_exit 2 as trustgate scan trustgate --repo acme/payments --context trustga
   --now "$NOW" --out text >trustgate.txt
 grep -q 'TG-003' trustgate.txt || fail "trustgate missed TG-003"
 grep -q 'TG-010' trustgate.txt || fail "trustgate missed TG-010"
-grep -qE 'findings=[0-9]+ \(critical=[1-9]' trustgate.txt || fail "trustgate expected critical findings"
+grep -qE 'findings=[1-9][0-9]*' trustgate.txt || fail "trustgate reported no findings"
+grep -qE '\(critical=[1-9]' trustgate.txt || fail "trustgate expected critical findings"
 ok "trustgate: fork-PR admin path found (TG-003, TG-010); exit 2 propagated"
 
 step "aig build, analyze and export"
