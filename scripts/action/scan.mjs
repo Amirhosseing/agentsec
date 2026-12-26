@@ -11,6 +11,7 @@ import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 const env = process.env;
 const workspace = env.GITHUB_WORKSPACE || process.cwd();
@@ -337,6 +338,70 @@ function apiHeaders() {
   };
 }
 
+// extractZipArchive extracts a zip file using only Node's zlib (stored and
+// deflate entries), so baseline artifacts work on Linux, macOS and Windows
+// runners without relying on an external unzip/tar that may not support zip.
+// Entry paths are confined to destDir and sizes are bounded.
+function extractZipArchive(zipPath, destDir) {
+  const buf = fs.readFileSync(zipPath);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("invalid zip: end of central directory not found");
+  const total = buf.readUInt16LE(eocd + 10);
+  const cdSize = buf.readUInt32LE(eocd + 12);
+  const cdOffset = buf.readUInt32LE(eocd + 16);
+  if (total > 512) throw new Error(`zip has too many entries (${total})`);
+  if (cdOffset + cdSize > buf.length) throw new Error("invalid zip: central directory out of range");
+  const root = path.resolve(destDir);
+  let p = cdOffset;
+  let totalOut = 0;
+  for (let n = 0; n < total; n++) {
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new Error("invalid zip: bad central directory entry");
+    const method = buf.readUInt16LE(p + 10);
+    const compSize = buf.readUInt32LE(p + 20);
+    const uncompSize = buf.readUInt32LE(p + 24);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    const localOffset = buf.readUInt32LE(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+    p += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/")) continue;
+    if (!name || name.includes("\0") || name.startsWith("/") || name.includes("\\") || /^[A-Za-z]:/.test(name)) {
+      throw new Error("invalid zip entry path");
+    }
+    const parts = name.split("/");
+    if (parts.some((seg) => seg === ".." || seg === "." || seg === "")) throw new Error("invalid zip entry path");
+    if (uncompSize > 32 * 1024 * 1024) throw new Error("zip entry too large");
+    totalOut += uncompSize;
+    if (totalOut > 64 * 1024 * 1024) throw new Error("zip contents too large");
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) throw new Error("invalid zip: bad local header");
+    const lNameLen = buf.readUInt16LE(localOffset + 26);
+    const lExtraLen = buf.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > buf.length) throw new Error("invalid zip: entry data out of range");
+    const raw = buf.subarray(dataStart, dataStart + compSize);
+    let data;
+    if (method === 0) {
+      data = Buffer.from(raw);
+    } else if (method === 8) {
+      data = zlib.inflateRawSync(raw, { maxOutputLength: uncompSize + 1 });
+    } else {
+      throw new Error(`unsupported zip compression method ${method}`);
+    }
+    if (data.length !== uncompSize) throw new Error("zip entry size mismatch");
+    const outPath = path.resolve(root, ...parts);
+    if (!outPath.startsWith(root + path.sep)) throw new Error("zip entry escapes destination");
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, data);
+  }
+}
+
 function findReportFile(dir) {
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const ent of entries) {
@@ -402,10 +467,7 @@ async function downloadBaselineArtifact() {
     fs.writeFileSync(zipPath, bytes);
     const extractDir = path.join(tmp, "extract");
     fs.mkdirSync(extractDir, { recursive: true });
-    const tar = spawnSync("tar", ["-xf", zipPath, "-C", extractDir], { stdio: ["ignore", "pipe", "pipe"] });
-    if (tar.error || tar.status !== 0) {
-      throw new Error(`cannot extract baseline artifact: ${tar.error ? tar.error.message : "tar exit " + tar.status}`);
-    }
+    extractZipArchive(zipPath, extractDir);
     const reportFile = findReportFile(extractDir);
     if (!reportFile) throw new Error("baseline artifact does not contain an agentsec.report/v1 JSON report");
     const sha = chosen.workflow_run && chosen.workflow_run.head_sha ? `, commit ${String(chosen.workflow_run.head_sha).slice(0, 7)}` : "";

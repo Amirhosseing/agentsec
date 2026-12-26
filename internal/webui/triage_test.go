@@ -104,7 +104,7 @@ func TestPolicyAPI(t *testing.T) {
 	}
 
 	// GET now lists both rules with active status.
-	resp, body = do(t, client, http.MethodGet, ts.URL+"/api/policy", "", "", op, "")
+	_, body = do(t, client, http.MethodGet, ts.URL+"/api/policy", "", "", op, "")
 	got = map[string]any{}
 	if err := json.Unmarshal([]byte(body), &got); err != nil || got["exists"] != true || got["valid"] != true || got["writable"] != true {
 		t.Errorf("GET policy after create = %s (%v)", body, err)
