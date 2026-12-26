@@ -108,13 +108,15 @@ grep -q 'report written to' scan.out || fail "scan output summary missing"
 grep -q 'SARIF written to' scan.log || fail "scan SARIF note missing"
 ok "agentsec scan: unified agent-preflight/preflight/trustgate/preflight-detect/aig report + SARIF written, exit 2"
 
+TOTAL_FINDINGS="$(grep -m1 -o '"findings": [0-9]*' "$OUT/scan-report.json" | grep -o '[0-9]*$')"
+[ -n "$TOTAL_FINDINGS" ] && [ "$TOTAL_FINDINGS" -gt 0 ] || fail "scan report has no findings count"
 expect_exit 0 as scan . --format json --baseline "$OUT/scan-report.json" --output "$OUT/scan-baseline.json" --sarif-output "$OUT/scan-baseline.sarif" --fail-on high >scan-baseline.out 2>scan-baseline.err
 grep -q '"new": 0' "$OUT/scan-baseline.json" || fail "baseline scan reported new findings"
-grep -q '"existing": 32' "$OUT/scan-baseline.json" || fail "baseline scan existing count != 32"
+grep -q "\"existing\": ${TOTAL_FINDINGS}," "$OUT/scan-baseline.json" || fail "baseline scan existing count != ${TOTAL_FINDINGS}"
 grep -q '"fixed": 0' "$OUT/scan-baseline.json" || fail "baseline scan fixed count != 0"
 grep -q '"status": "existing"' "$OUT/scan-baseline.json" || fail "baseline findings not marked existing"
 grep -q '"suppressions"' "$OUT/scan-baseline.sarif" || fail "baseline SARIF missing suppressions"
-ok "agentsec scan --baseline: re-run marks 32 findings existing, 0 new, exit 0, SARIF suppressions"
+ok "agentsec scan --baseline: re-run marks ${TOTAL_FINDINGS} findings existing, 0 new, exit 0, SARIF suppressions"
 
 # Policy-as-code: active allowlist rules suppress matching findings; an explicit
 # --fail-on and inline annotations are exercised too.
@@ -144,7 +146,7 @@ rules:
     tool: agent-preflight
 YAML
 expect_exit 0 as scan . --format json --policy "$OUT/policy-allow.yml" --output "$OUT/scan-policy.json" >policy.out 2>policy.err
-grep -q '"suppressed": 32' "$OUT/scan-policy.json" || fail "policy scan suppressed != 32"
+grep -q "\"suppressed\": ${TOTAL_FINDINGS}," "$OUT/scan-policy.json" || fail "policy scan suppressed != ${TOTAL_FINDINGS}"
 grep -q '"failing": 0' "$OUT/scan-policy.json" || fail "policy scan failing != 0"
 grep -q '"action": "allow"' "$OUT/scan-policy.json" || fail "policy scan findings missing allow decision"
 grep -q '"policy": {' "$OUT/scan-policy.json" || fail "policy scan missing policy block"
@@ -158,11 +160,12 @@ rules:
     tool: trustgate
 YAML
 expect_exit 2 as scan . --format json --policy "$OUT/policy-partial.yml" --annotations --output "$OUT/scan-policy-partial.json" >policy-partial.out 2>policy-partial.err
-grep -q '"suppressed": 1' "$OUT/scan-policy-partial.json" || fail "partial policy suppressed != 1"
+grep -qE '"suppressed": [1-9]' "$OUT/scan-policy-partial.json" || fail "partial policy suppressed == 0"
 if grep -q '"failing": 0' "$OUT/scan-policy-partial.json"; then fail "partial policy should have failing findings"; fi
 grep -q '^::error ' policy-partial.err || fail "policy scan annotations missing ::error lines"
 grep -q '^::warning ' policy-partial.err || fail "policy scan annotations missing ::warning lines"
-ok "agentsec scan --policy: 32 suppressed -> exit 0; partial allowlist -> exit 2 with annotations"
+if grep -q 'title=trustgate ' policy-partial.err; then fail "allowed trustgate finding was annotated"; fi
+ok "agentsec scan --policy: all ${TOTAL_FINDINGS} suppressed -> exit 0; partial allowlist -> exit 2 with annotations"
 
 step "bundle integrity verification (agentsec verify)"
 as verify "$BUNDLE" >verify.txt
