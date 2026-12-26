@@ -361,6 +361,16 @@ def test_stdio(as_binary, work):
         fail("scan baseline SARIF: " + json.dumps(bl_sarif)[:600])
     ok("agentsec_scan baseline: empty baseline -> 4 new exit 2; previous report -> 0 new / 4 existing exit 0; SARIF suppressions")
 
+    # --- scan policy mode: an active allowlist rule suppresses matching findings ---
+    pol_res = client.call("agentsec_scan", {"path": ".", "tools": ["agent-preflight"], "policy": "scan-policy.yml"})
+    pol_sc = check_structured(pol_res, 0)
+    pol_rep = pol_sc["report"]
+    pol_info = pol_rep.get("policy") or {}
+    if (pol_res.get("isError") or pol_info.get("suppressed") != 4 or pol_info.get("rules") != 1 or pol_info.get("file") != "scan-policy.yml"
+            or any((f.get("policy") or {}).get("action") != "allow" or f.get("fails") for f in pol_rep["findings"])):
+        fail("scan policy: " + json.dumps(pol_rep)[:700])
+    ok("agentsec_scan policy: active allowlist rule suppressed 4 agent-preflight findings -> exit 0")
+
     # --- MCP resources and prompts ---
     res_list = client.request("resources/list")
     resources = {r["uri"]: r for r in res_list.get("resources", [])}
@@ -636,6 +646,16 @@ def main():
         )
         with open(os.path.join(work, "scan-baseline-empty.json"), "w", encoding="utf-8") as fh:
             json.dump({"schema": "agentsec.report/v1", "findings": []}, fh)
+        with open(os.path.join(work, "scan-policy.yml"), "w", encoding="utf-8") as fh:
+            fh.write(
+                "version: agentsec.policy/v1\n"
+                "fail_on: high\n"
+                "rules:\n"
+                "  - id: smoke-allow-ap\n"
+                "    owner: smoke@example.com\n"
+                "    expires: 2099-01-01\n"
+                "    tool: agent-preflight\n"
+            )
         # Build a real AgentIR case from the bundled synthetic demo home.
         collect = subprocess.run(
             [as_binary, "agentir", "collect", "--home", os.path.join(share, "agentir", "examples", "demo", "home"),

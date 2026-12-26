@@ -103,6 +103,64 @@
         </div>
       </section>
 
+      <section id="triage-section">
+        <div class="section-head">
+          <h2>Policy &amp; triage</h2>
+          <span class="muted">Manage <code>.agentsec/policy.yml</code> waivers and compare scan jobs</span>
+        </div>
+        <div class="card form-card triage-card">
+          <div class="triage-head">
+            <span class="pill" id="policy-status">policy: loading?</span>
+            <button id="policy-refresh" class="btn small ghost" type="button">Refresh</button>
+          </div>
+          <div id="policy-rules" class="triage-rules"></div>
+          <form id="waiver-form" class="waiver-form hidden">
+            <div class="waiver-grid">
+              <label>Tool
+                <select id="waiver-tool">
+                  <option value="">any tool</option>
+                  <option value="agent-preflight">agent-preflight</option>
+                  <option value="preflight">preflight</option>
+                  <option value="trustgate">trustgate</option>
+                  <option value="preflight-detect">preflight-detect</option>
+                  <option value="aig">aig</option>
+                </select>
+              </label>
+              <label>Rule ID <input id="waiver-rule" type="text" placeholder="mcp/plaintext-secret or mcp/*" spellcheck="false" autocomplete="off"></label>
+              <label>Path glob <input id="waiver-path" type="text" placeholder="examples/**" spellcheck="false" autocomplete="off"></label>
+              <label>Owner <input id="waiver-owner" type="text" placeholder="security@example.com" required></label>
+              <label>Expires <input id="waiver-expires" type="date" required></label>
+              <label>Action
+                <select id="waiver-action">
+                  <option value="allow">allow (suppress finding)</option>
+                  <option value="override">override severity</option>
+                </select>
+              </label>
+              <label>Severity (override)
+                <select id="waiver-severity" disabled>
+                  <option value="critical">critical</option>
+                  <option value="high">high</option>
+                  <option value="medium" selected>medium</option>
+                  <option value="low">low</option>
+                  <option value="info">info</option>
+                </select>
+              </label>
+              <label>Reason <input id="waiver-reason" type="text" placeholder="why this is acceptable" spellcheck="false" autocomplete="off"></label>
+            </div>
+            <div class="triage-actions">
+              <button id="waiver-submit" class="btn primary small" type="submit">Add waiver</button>
+              <span id="waiver-status" class="muted" role="status"></span>
+            </div>
+          </form>
+          <div class="diff-controls">
+            <label>Older scan job <select id="diff-base"><option value="">(select a scan job)</option></select></label>
+            <label>Newer scan job <select id="diff-head"><option value="">(select a scan job)</option></select></label>
+            <button id="diff-run" class="btn small" type="button">Compare jobs</button>
+          </div>
+          <div id="diff-result" class="diff-result hidden"></div>
+        </div>
+      </section>
+
       <section>
         <div class="section-head">
           <h2>Stack health</h2>

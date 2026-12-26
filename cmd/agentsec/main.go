@@ -26,9 +26,11 @@ Usage:
   agentsec run <recipe> [args...]    Run a documented multi-tool recipe (use --help to list)
   agentsec scan [path] [flags]       Run every applicable offline scanner and merge findings (text/JSON/SARIF)
   agentsec verify [bundle-dir]       Verify bundle files against sbom.cdx.json (offline SHA-256 + size)
-  agentsec init [dir] [--force]      Scaffold .agentsec config, tokens and a GitHub workflow
+  agentsec init [dir] [--force]      Scaffold .agentsec config, tokens, policy and a GitHub workflow
   agentsec mcp serve [flags]         Serve the stack as an MCP server (stdio or Streamable HTTP)
   agentsec web [flags]               Serve the browser GUI and JSON API (default http://127.0.0.1:8080/)
+  agentsec tui [--workspace DIR]     Interactive terminal dashboard (tools, doctor, scan, policy)
+  agentsec completion <shell>        Print shell completion script (bash, zsh, fish, powershell)
   agentsec version [--json]
   agentsec help
 
@@ -122,6 +124,10 @@ func runWith(args []string, env cliEnv) int {
 		return cmdMCP(env, opts, rest)
 	case "web":
 		return cmdWeb(env, opts, rest)
+	case "tui":
+		return cmdTUI(env, opts, rest)
+	case "completion", "completions":
+		return cmdCompletion(env, rest)
 	}
 	tool, ok := toolset.Lookup(head)
 	if !ok {

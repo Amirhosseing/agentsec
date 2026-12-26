@@ -171,6 +171,11 @@ func applyBaseline(findings []Finding, baseline map[string]bool, baselineCount i
 		}
 		findings[i].Status = "new"
 		bd.New++
+		if findings[i].Policy != nil && findings[i].Policy.Action == "allow" {
+			// Allowed (suppressed) new findings do not contribute to the new
+			// risk counters or new max severity.
+			continue
+		}
 		switch findings[i].Severity {
 		case "critical":
 			bd.NewCritical++

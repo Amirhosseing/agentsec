@@ -22,11 +22,16 @@ const tools = (env.INPUT_TOOLS || "").trim();
 const sarifRel = (env.INPUT_SARIF_FILE || "agentsec.sarif").trim();
 const reportRel = (env.INPUT_REPORT_FILE || "agentsec-report.json").trim();
 const baselineRel = (env.INPUT_BASELINE_FILE || "").trim();
+const baselineArtifact = (env.INPUT_BASELINE_ARTIFACT || "agentsec-baseline").trim() || "agentsec-baseline";
+const policyRel = (env.INPUT_POLICY_FILE || "").trim();
+const annotations = String(env.INPUT_ANNOTATIONS ?? "true").trim().toLowerCase() !== "false";
+const defaultBranch = (env.DEFAULT_BRANCH || "").trim();
 const verifyAttestation = String(env.INPUT_VERIFY_ATTESTATION ?? "true").trim().toLowerCase() !== "false";
 const commentPr = String(env.INPUT_COMMENT_PR ?? "true").trim().toLowerCase() !== "false";
 const apiUrl = (env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
 const repository = env.GITHUB_REPOSITORY || "";
 const ghToken = env.GITHUB_TOKEN || "";
+const tempDirs = [];
 
 function log(msg) {
   process.stdout.write(msg + "\n");
@@ -201,7 +206,7 @@ function readReport(reportPath) {
   }
 }
 
-function buildSummaryMarkdown(report, exitCode) {
+function buildSummaryMarkdown(report, exitCode, meta = {}) {
   const lines = [];
   lines.push("### AgentSec scan", "");
   if (!report) {
@@ -218,12 +223,19 @@ function buildSummaryMarkdown(report, exitCode) {
     `**${s.findings} findings** (critical ${s.critical}, high ${s.high}, medium ${s.medium}, low ${s.low}, info ${s.info}) · ` +
       `max severity: ${s.max_severity} · fail-on: ${s.fail_on} · exit code: ${exitCode}`,
   );
+  if (report.policy) {
+    const p = report.policy;
+    let policyLine = `Policy \`${p.file}\` (${p.version}, ${p.rules} rule(s), ${p.path_rules} path rule(s)): ` +
+      `${p.suppressed} suppressed, ${p.overridden} overridden, ${(p.expired || []).length} expired.`;
+    if (p.expired && p.expired.length) policyLine += ` Expired (ignored): ${p.expired.map((id) => `\`${id}\``).join(", ")}.`;
+    lines.push("", policyLine);
+  }
   if (report.baseline) {
     const b = report.baseline;
-    lines.push("");
-    lines.push(
-      `Baseline: **${b.new} new**, ${b.existing} existing, ${b.fixed} fixed (baseline had ${b.baseline_findings} findings; new max severity: ${b.new_max_severity}).`,
-    );
+    let baselineLine =
+      `Baseline: **${b.new} new**, ${b.existing} existing, ${b.fixed} fixed (baseline had ${b.baseline_findings} findings; new max severity: ${b.new_max_severity}).`;
+    if (meta.baselineSource) baselineLine += ` Source: ${meta.baselineSource}.`;
+    lines.push("", baselineLine);
   }
   if (report.changed_only) {
     const c = report.changed_only;
@@ -235,7 +247,13 @@ function buildSummaryMarkdown(report, exitCode) {
     for (const f of findings.slice(0, 15)) {
       const loc = f.file ? ` (${f.file}${f.line ? ":" + f.line : ""})` : "";
       const tag = f.status === "new" ? " **[new]**" : f.status === "existing" ? " _(existing)_" : "";
-      lines.push(`- **[${f.severity}]**${tag} \`${f.tool}\` ${f.rule_id}: ${f.title || f.message}${loc}`);
+      let line = `- **[${f.severity}]**${tag} \`${f.tool}\` ${f.rule_id}: ${f.title || f.message}${loc}`;
+      if (f.policy && f.policy.action === "allow") {
+        line = `- ~~**[${f.severity}]**${tag} \`${f.tool}\` ${f.rule_id}: ${f.title || f.message}${loc}~~ _(allowed by \`${f.policy.rule_id}\`, owner ${f.policy.owner}, expires ${f.policy.expires})_`;
+      } else if (f.policy && f.policy.action === "override" && f.policy.original_severity) {
+        line += ` _(policy \`${f.policy.rule_id}\`: ${f.policy.original_severity} → ${f.severity})_`;
+      }
+      lines.push(line);
     }
     if (findings.length > 15) lines.push(`- … and ${findings.length - 15} more (see the SARIF/JSON report)`);
   }
@@ -310,7 +328,130 @@ async function postPrComment(markdown) {
   }
 }
 
+function apiHeaders() {
+  return {
+    Authorization: `Bearer ${ghToken}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "agentsec-action",
+  };
+}
+
+function findReportFile(dir) {
+  const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  for (const ent of entries) {
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      const nested = findReportFile(p);
+      if (nested) return nested;
+    } else if (ent.name.endsWith(".json")) {
+      try {
+        const doc = JSON.parse(fs.readFileSync(p, "utf8"));
+        if (doc && doc.schema === "agentsec.report/v1" && Array.isArray(doc.findings)) return p;
+      } catch {
+        /* not a JSON report */
+      }
+    }
+  }
+  return "";
+}
+
+// downloadBaselineArtifact downloads the newest non-expired artifact named
+// baselineArtifact produced on the default branch and returns the path of the
+// agentsec.report/v1 JSON file inside it (or "" when unavailable).
+async function downloadBaselineArtifact() {
+  if (!repository || !ghToken) {
+    log(`::warning::agentsec: baseline artifact "${baselineArtifact}" skipped (missing repository or GITHUB_TOKEN)`);
+    return "";
+  }
+  try {
+    const headers = apiHeaders();
+    let branch = defaultBranch;
+    if (!branch) {
+      const repoRes = await fetch(`${apiUrl}/repos/${repository}`, { headers });
+      if (repoRes.ok) {
+        const repoDoc = await repoRes.json();
+        branch = (repoDoc && repoDoc.default_branch) || "";
+      }
+    }
+    let chosen = null;
+    for (let page = 1; page <= 3 && !chosen; page++) {
+      const res = await fetch(
+        `${apiUrl}/repos/${repository}/actions/artifacts?name=${encodeURIComponent(baselineArtifact)}&per_page=50&page=${page}`,
+        { headers },
+      );
+      if (!res.ok) throw new Error(`list artifacts returned HTTP ${res.status}`);
+      const data = await res.json();
+      const list = Array.isArray(data.artifacts) ? data.artifacts : [];
+      const candidates = list
+        .filter((a) => a && !a.expired && (!branch || !a.workflow_run || a.workflow_run.head_branch === branch))
+        .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || (b.id || 0) - (a.id || 0));
+      chosen = candidates[0] || null;
+      if (list.length < 50) break;
+    }
+    if (!chosen) {
+      log(`No baseline artifact "${baselineArtifact}" found${branch ? ` for ${branch}` : ""}; continuing without a baseline`);
+      return "";
+    }
+    const zipRes = await fetch(`${apiUrl}/repos/${repository}/actions/artifacts/${chosen.id}/zip`, { headers, redirect: "follow" });
+    if (!zipRes.ok) throw new Error(`download artifact returned HTTP ${zipRes.status}`);
+    const bytes = Buffer.from(await zipRes.arrayBuffer());
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agentsec-baseline-"));
+    tempDirs.push(tmp);
+    const zipPath = path.join(tmp, "baseline.zip");
+    fs.writeFileSync(zipPath, bytes);
+    const extractDir = path.join(tmp, "extract");
+    fs.mkdirSync(extractDir, { recursive: true });
+    const tar = spawnSync("tar", ["-xf", zipPath, "-C", extractDir], { stdio: ["ignore", "pipe", "pipe"] });
+    if (tar.error || tar.status !== 0) {
+      throw new Error(`cannot extract baseline artifact: ${tar.error ? tar.error.message : "tar exit " + tar.status}`);
+    }
+    const reportFile = findReportFile(extractDir);
+    if (!reportFile) throw new Error("baseline artifact does not contain an agentsec.report/v1 JSON report");
+    const sha = chosen.workflow_run && chosen.workflow_run.head_sha ? `, commit ${String(chosen.workflow_run.head_sha).slice(0, 7)}` : "";
+    log(`Using baseline artifact "${baselineArtifact}" (id ${chosen.id}${sha})`);
+    return reportFile;
+  } catch (err) {
+    log(`::warning::agentsec: could not download baseline artifact "${baselineArtifact}": ${err.message}; continuing without a baseline`);
+    return "";
+  }
+}
+
 async function main() {
+  const eventName = env.GITHUB_EVENT_NAME || "";
+  const isPr = ["pull_request", "pull_request_target"].includes(eventName);
+  const failOnInput = (env.INPUT_FAIL_ON || "auto").trim().toLowerCase();
+  const failOnAllowed = ["auto", "new", "critical", "high", "medium", "low", "info", "none"];
+  if (!failOnAllowed.includes(failOnInput)) {
+    throw new Error(`invalid fail-on ${JSON.stringify(failOnInput)} (use auto, new, critical, high, medium, low, info or none)`);
+  }
+  // "auto" and "new" both use high as the severity floor; they differ only in
+  // whether a baseline artifact is fetched (auto: on pull requests only).
+  const failOn = failOnInput === "auto" || failOnInput === "new" ? "high" : failOnInput;
+
+  // Resolve the baseline: an explicit file, or the baseline artifact for pull
+  // requests when fail-on is auto/new or baseline-file is "auto".
+  let baselinePath = "";
+  let baselineSource = "";
+  const wantArtifact = baselineRel === "auto" || (baselineRel === "" && (failOnInput === "new" || (failOnInput === "auto" && isPr)));
+  if (baselineRel && baselineRel !== "auto") {
+    baselinePath = path.resolve(workspace, baselineRel);
+    baselineSource = `file \`${baselineRel}\``;
+  }
+  if (!baselinePath && wantArtifact) {
+    const downloaded = await downloadBaselineArtifact();
+    if (downloaded) {
+      baselinePath = downloaded;
+      baselineSource = `artifact \`${baselineArtifact}\``;
+    }
+  }
+  if (baselineRel && baselineRel !== "auto" && !fs.existsSync(baselinePath)) {
+    throw new Error(`baseline-file ${baselineRel} does not exist`);
+  }
+  if ((failOnInput === "auto" || failOnInput === "new") && !baselinePath) {
+    log(`::notice::agentsec: no baseline available, so every finding is treated as new and fail-on resolves to ${failOn}`);
+  }
+
   const bin = await ensureBundle();
   const sarifPath = path.resolve(workspace, sarifRel);
   const reportPath = path.resolve(workspace, reportRel);
@@ -318,7 +459,9 @@ async function main() {
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
   const args = ["scan", inputPath, "--format", "json", "--output", reportPath, "--sarif-output", sarifPath, "--fail-on", failOn];
   if (tools) args.push("--tools", tools);
-  if (baselineRel) args.push("--baseline", path.resolve(workspace, baselineRel));
+  if (policyRel) args.push("--policy", path.resolve(workspace, policyRel));
+  if (baselinePath) args.push("--baseline", baselinePath);
+  args.push(annotations ? "--annotations" : "--no-annotations");
   log(`Running: ${path.basename(bin)} ${args.join(" ")}`);
   const res = spawnSync(bin, args, { cwd: workspace, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (res.stdout) process.stdout.write(res.stdout);
@@ -326,15 +469,25 @@ async function main() {
   const exitCode = res.error ? 1 : res.status === null ? 1 : res.status;
   if (res.error) log(`agentsec scan failed to start: ${res.error.message}`);
   const sarifWritten = fs.existsSync(sarifPath) && fs.statSync(sarifPath).size > 0;
+  const reportWritten = fs.existsSync(reportPath) && fs.statSync(reportPath).size > 0;
   setOutput("exit-code", String(exitCode));
   setOutput("sarif-file", sarifRel);
   setOutput("report-file", reportRel);
   setOutput("sarif-written", sarifWritten ? "true" : "false");
+  setOutput("report-written", reportWritten ? "true" : "false");
+  setOutput("baseline-used", baselinePath ? "true" : "false");
   const report = readReport(reportPath);
-  const markdown = buildSummaryMarkdown(report, exitCode);
+  const markdown = buildSummaryMarkdown(report, exitCode, { baselineSource });
   if (env.GITHUB_STEP_SUMMARY && report) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, markdown + "\n");
   await postPrComment(markdown);
-  log(`AgentSec scan finished with exit code ${exitCode} (0 clean, 2 findings at/above ${failOn}, 1 scanner error)`);
+  for (const dir of tempDirs) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  }
+  log(`AgentSec scan finished with exit code ${exitCode} (0 clean, 2 findings at/above ${failOn}${baselinePath ? " vs baseline" : ""}, 1 scanner error)`);
   process.exit(exitCode);
 }
 

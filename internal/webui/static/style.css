@@ -331,3 +331,23 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
 .job-chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .job-chip { font-size: 0.78rem; }
 .job-chip.active { border-color: var(--accent); color: var(--accent); }
+
+/* Policy & triage (v0.8.0) */
+.triage-card { display: flex; flex-direction: column; gap: 12px; }
+.triage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.triage-rules { display: flex; flex-direction: column; gap: 8px; }
+.triage-rule { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border, #2a2f3a); border-radius: 8px; }
+.triage-rule.expired { opacity: 0.7; }
+.triage-rule-id { font-weight: 600; }
+.triage-rule-body { flex: 1 1 280px; font-size: 0.9em; opacity: 0.9; overflow-wrap: anywhere; }
+.waiver-form { border-top: 1px solid var(--border, #2a2f3a); padding-top: 12px; }
+.waiver-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.waiver-grid label, .diff-controls label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85em; }
+.waiver-grid input, .waiver-grid select, .diff-controls select { padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border, #2a2f3a); background: transparent; color: inherit; }
+.triage-actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.diff-controls { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--border, #2a2f3a); padding-top: 12px; }
+.diff-controls select { min-width: 220px; }
+.diff-result { border-top: 1px solid var(--border, #2a2f3a); padding-top: 10px; }
+.diff-summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.diff-list { margin: 6px 0 12px; padding-left: 18px; overflow-wrap: anywhere; }
+.diff-list li { margin: 3px 0; }

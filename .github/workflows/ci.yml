@@ -8,14 +8,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -33,6 +38,7 @@ jobs:
   lint:
     name: lint (staticcheck + govulncheck)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -51,7 +57,7 @@ jobs:
         run: |
           node --check internal/webui/static/app.js
           node --check scripts/action/scan.mjs
-          python3 -m py_compile scripts/mcp-smoke-test.py scripts/mcp-sdk-test.py scripts/make-sbom.py scripts/action/test-action.py
+          python3 -m py_compile scripts/mcp-smoke-test.py scripts/mcp-sdk-test.py scripts/make-sbom.py scripts/action/test-action.py scripts/update_packaging.py
           rm -rf scripts/__pycache__
       - name: Bounded fuzz runs (JSON-RPC, path confinement, resource URIs)
         run: |
@@ -62,10 +68,11 @@ jobs:
   bundle-demo:
     name: bundle demo (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     defaults:
       run:
         shell: bash
@@ -84,7 +91,7 @@ jobs:
           OS="$(go env GOOS)"
           ARCH="$(go env GOARCH)"
           export OS ARCH
-          export VERSION="0.7.0" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
+          export VERSION="0.8.0" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
           bash scripts/build-release.sh
           bash scripts/bundle-tools.sh --os "$OS" --arch "$ARCH" --bundle-dir dist/bundle
           EXT=""

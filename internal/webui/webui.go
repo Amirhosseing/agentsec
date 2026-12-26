@@ -327,6 +327,12 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, au
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"path": clean, "size": len(data)})
+	case p == "/api/policy":
+		handlePolicyGet(w, r, srv, auth)
+	case p == "/api/policy/waivers":
+		handlePolicyWaiverCreate(w, r, srv, auth)
+	case strings.HasPrefix(p, "/api/policy/waivers/"):
+		handlePolicyWaiverDelete(w, r, srv, auth, strings.TrimPrefix(p, "/api/policy/waivers/"))
 	case p == "/api/jobs":
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
 			w.Header().Set("Allow", "GET, POST")
@@ -400,6 +406,15 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, au
 		writeJSON(w, http.StatusAccepted, map[string]any{"id": j.id, "tool": req.Tool})
 	case strings.HasPrefix(p, "/api/jobs/"):
 		rest := strings.TrimPrefix(p, "/api/jobs/")
+		if strings.HasSuffix(rest, "/diff") {
+			id := strings.TrimSuffix(rest, "/diff")
+			if !validJobID(id) {
+				writeError(w, http.StatusNotFound, "unknown job")
+				return
+			}
+			handleJobDiff(w, r, srv, auth, jobs, id)
+			return
+		}
 		if strings.HasSuffix(rest, "/events") {
 			id := strings.TrimSuffix(rest, "/events")
 			if !validJobID(id) {

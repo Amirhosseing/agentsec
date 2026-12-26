@@ -279,11 +279,52 @@ func TestScanToolAndProgressNotifications(t *testing.T) {
 		t.Errorf("baseline sarif missing fingerprints/suppressions: %s", sarifRes.Content[0].Text[:min(300, len(sarifRes.Content[0].Text))])
 	}
 
+	// Policy mode: active rules allow (suppress) findings so the scan exits 0;
+	// the report carries a policy block and per-finding decisions.
+	mustWrite(t, filepath.Join(ws, "policy.yml"), `version: agentsec.policy/v1
+fail_on: high
+rules:
+  - id: allow-pf-secret
+    owner: sec@example.com
+    expires: 2099-01-01
+    tool: agent-preflight
+    rule_id: mcp/plaintext-secret
+  - id: allow-aig-admin
+    owner: sec@example.com
+    expires: 2099-01-01
+    tool: aig
+`)
+	res = callTool(t, s, "agentsec_scan", map[string]any{"policy": "policy.yml"})
+	if res.IsError {
+		t.Fatalf("policy scan error: %s", res.Content[0].Text)
+	}
+	sc = res.StructuredContent.(map[string]any)
+	repMap = sc["report"].(map[string]any)
+	if sc["exit_code"].(float64) != 0 {
+		t.Errorf("policy scan exit = %v (report %v)", sc["exit_code"], repMap["summary"])
+	}
+	polMap := repMap["policy"].(map[string]any)
+	if polMap["file"] != "policy.yml" || polMap["version"] != "agentsec.policy/v1" || polMap["rules"].(float64) != 2 || polMap["suppressed"].(float64) != 2 || polMap["overridden"].(float64) != 0 {
+		t.Errorf("policy block = %v", polMap)
+	}
+	for _, raw := range repMap["findings"].([]any) {
+		f := raw.(map[string]any)
+		pm, _ := f["policy"].(map[string]any)
+		if pm == nil || pm["action"] != "allow" || pm["owner"] != "sec@example.com" || f["fails"] == true {
+			t.Errorf("policy finding = %v", f)
+		}
+	}
+	// Invalid policy content is rejected with a tool error.
+	mustWrite(t, filepath.Join(ws, "bad-policy.yml"), "version: agentsec.policy/v1\nrules:\n  - id: no-owner\n")
+	if r := callTool(t, s, "agentsec_scan", map[string]any{"policy": "bad-policy.yml"}); !r.IsError || !strings.Contains(r.Content[0].Text, "owner") {
+		t.Errorf("invalid policy should fail: %s", r.Content[0].Text)
+	}
+
 	// Validation errors.
 	for _, bad := range []map[string]any{
 		{"format": "html"}, {"fail_on": "severe"}, {"tools": []string{"catalog"}}, {"tools": []string{""}},
 		{"path": "missing"}, {"path": "../escape"}, {"repo": "not-a-repo"}, {"context": "missing.json"}, {"unknown": 1},
-		{"baseline": "missing.json"}, {"since": "HEAD"},
+		{"baseline": "missing.json"}, {"policy": "missing.yml"}, {"policy": "../escape.yml"}, {"since": "HEAD"},
 	} {
 		if r := callTool(t, s, "agentsec_scan", bad); !r.IsError {
 			t.Errorf("scan args %v should fail: %s", bad, r.Content[0].Text)

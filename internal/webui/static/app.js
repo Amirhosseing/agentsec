@@ -519,6 +519,7 @@
       const data = await api("/api/jobs");
       state.jobHistory = data && Array.isArray(data.jobs) ? data.jobs : [];
       renderJobHistory();
+      renderDiffOptions();
     } catch (err) {
       /* older servers or transient errors: the history strip is optional */
     }
@@ -865,6 +866,183 @@
   }
 
   // ---------------------------------------------------------------------
+  // Policy & triage
+  // ---------------------------------------------------------------------
+
+  function policyMatchers(r) {
+    const parts = [];
+    if (r.tool) parts.push("tool " + r.tool);
+    if (r.rule_id) parts.push("rule " + r.rule_id);
+    if (r.path) parts.push("path " + r.path);
+    return parts.join(" ? ") || "any";
+  }
+
+  function renderPolicy(data) {
+    const status = $("policy-status");
+    const rulesBox = $("policy-rules");
+    rulesBox.textContent = "";
+    const form = $("waiver-form");
+    const writable = !!(data && data.writable) && !state.readOnly && state.role !== "viewer";
+    form.classList.toggle("hidden", !writable);
+    if (!data || !data.exists) {
+      status.textContent = "policy: no .agentsec/policy.yml yet";
+      status.className = "pill";
+      if (writable) rulesBox.appendChild(el("p", { class: "muted", text: "No waivers yet. Adding one creates .agentsec/policy.yml." }));
+      else rulesBox.appendChild(el("p", { class: "muted", text: "Read-only session: policy changes need an operator token outside read-only mode." }));
+      return;
+    }
+    if (data.valid === false) {
+      status.textContent = "policy: invalid file";
+      status.className = "pill err";
+      rulesBox.appendChild(el("p", { class: "form-error", text: data.error || "policy file error" }));
+      return;
+    }
+    const pol = data.policy || {};
+    const expired = (data.expired || []).length;
+    status.textContent = "policy: .agentsec/policy.yml ? " + (data.rules || []).length + " rule(s) ? " + expired + " expired ? fail_on " + (pol.fail_on || "high (default)");
+    status.className = "pill " + (expired ? "warn" : "ok");
+    if (!(data.rules || []).length) rulesBox.appendChild(el("p", { class: "muted", text: "No waivers defined." }));
+    for (const item of data.rules || []) {
+      const r = item.rule || {};
+      const action = r.severity ? "override ? " + r.severity : "allow";
+      const row = el("div", { class: "triage-rule" + (item.active ? "" : " expired") },
+        el("span", { class: "pill " + (item.active ? (r.severity ? "warn" : "ok") : "err"), text: item.active ? action : "expired" }),
+        el("span", { class: "triage-rule-id mono", text: r.id || "" }),
+        el("span", { class: "triage-rule-body", text: policyMatchers(r) + " ? owner " + (r.owner || "") + " ? expires " + (r.expires || "") + (r.reason ? " ? " + r.reason : "") })
+      );
+      if (writable) {
+        const del = el("button", { class: "btn small ghost", type: "button", text: "Remove", title: "Remove waiver " + (r.id || "") });
+        del.addEventListener("click", () => deleteWaiver(r.id));
+        row.appendChild(del);
+      }
+      rulesBox.appendChild(row);
+    }
+  }
+
+  async function loadPolicy() {
+    try {
+      const data = await api("/api/policy");
+      renderPolicy(data);
+    } catch (err) {
+      if (err.unauthorized) return;
+      $("policy-status").textContent = "policy: unavailable (" + (err.message || "error") + ")";
+      $("policy-status").className = "pill err";
+    }
+  }
+
+  async function deleteWaiver(id) {
+    if (!id) return;
+    try {
+      await api("/api/policy/waivers/" + encodeURIComponent(id), { method: "DELETE" });
+      $("waiver-status").textContent = "Removed " + id;
+      await loadPolicy();
+    } catch (err) {
+      if (err.unauthorized) { showAuth("That token was rejected. Enter a valid token to continue."); return; }
+      $("waiver-status").textContent = "Remove failed: " + (err.message || String(err));
+    }
+  }
+
+  async function submitWaiver(ev) {
+    ev.preventDefault();
+    const status = $("waiver-status");
+    const action = $("waiver-action").value;
+    const body = {
+      owner: $("waiver-owner").value.trim(),
+      expires: $("waiver-expires").value.trim(),
+      reason: $("waiver-reason").value.trim(),
+    };
+    const tool = $("waiver-tool").value;
+    const ruleID = $("waiver-rule").value.trim();
+    const pathGlob = $("waiver-path").value.trim();
+    if (tool) body.tool = tool;
+    if (ruleID) body.rule_id = ruleID;
+    if (pathGlob) body.path = pathGlob;
+    if (action === "override") body.severity = $("waiver-severity").value;
+    if (!body.owner || !body.expires) { status.textContent = "Owner and expires are required."; return; }
+    if (!tool && !ruleID && !pathGlob) { status.textContent = "Set at least one of tool, rule ID or path."; return; }
+    const btn = $("waiver-submit");
+    btn.disabled = true;
+    try {
+      const res = await api("/api/policy/waivers", { method: "POST", body });
+      status.textContent = "Added waiver " + ((res && res.rule && res.rule.id) || "");
+      $("waiver-rule").value = "";
+      $("waiver-path").value = "";
+      $("waiver-reason").value = "";
+      await loadPolicy();
+      await refreshHistory();
+    } catch (err) {
+      if (err.unauthorized) { showAuth("That token was rejected. Enter a valid token to continue."); return; }
+      status.textContent = "Add failed: " + (err.message || String(err));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function renderDiffOptions() {
+    if (!$("diff-base") || !$("diff-head")) return;
+    const scans = state.jobHistory.filter((j) => j.tool === "agentsec_scan" && j.status === "done").slice().reverse();
+    for (const id of ["diff-base", "diff-head"]) {
+      const sel = $(id);
+      const prev = sel.value;
+      sel.textContent = "";
+      sel.appendChild(el("option", { value: "", text: scans.length ? "(select a scan job)" : "(no finished scan jobs yet)" }));
+      for (const j of scans) {
+        const when = (j.started_at || "").replace("T", " ").slice(0, 19);
+        sel.appendChild(el("option", { value: j.id, text: (when || j.id.slice(0, 8)) + " ? exit " + (j.exit_code !== undefined ? j.exit_code : "?") }));
+      }
+      if (prev && scans.some((j) => j.id === prev)) sel.value = prev;
+      else if (id === "diff-base" && scans.length >= 2) sel.value = scans[scans.length - 2].id;
+      else if (id === "diff-head" && scans.length >= 1) sel.value = scans[scans.length - 1].id;
+    }
+  }
+
+  function diffFindingLine(f, tag) {
+    const loc = f.file ? " (" + f.file + (f.line ? ":" + f.line : "") + ")" : "";
+    return el("li", null, el("strong", { text: "[" + tag + "] " }), "[" + (f.severity || "") + "] " + (f.tool || "") + " " + (f.rule_id || "") + " ? " + (f.title || f.message || "") + loc);
+  }
+
+  async function runJobDiff() {
+    const base = $("diff-base").value;
+    const head = $("diff-head").value;
+    const box = $("diff-result");
+    box.textContent = "";
+    box.classList.remove("hidden");
+    if (!base || !head) { box.appendChild(el("p", { class: "muted", text: "Pick two finished agentsec scan jobs to compare." })); return; }
+    try {
+      const d = await api("/api/jobs/" + encodeURIComponent(head) + "/diff?against=" + encodeURIComponent(base));
+      const s = d.summary || {};
+      box.appendChild(el("p", { class: "diff-summary" },
+        el("span", { class: "pill " + (s.new ? "warn" : "ok"), text: s.new + " new" }), " ",
+        el("span", { class: "pill " + (s.fixed ? "ok" : ""), text: s.fixed + " fixed" }), " ",
+        el("span", { class: "pill " + (s.changed ? "warn" : ""), text: s.changed + " changed" }), " ",
+        el("span", { class: "pill", text: s.unchanged + " unchanged" })
+      ));
+      const sections = [["New findings", d.new, "new"], ["Fixed findings", d.fixed, "fixed"]];
+      for (const [title, list, tag] of sections) {
+        if (!list || !list.length) continue;
+        box.appendChild(el("h4", { text: title + " (" + list.length + ")" }));
+        const ul = el("ul", { class: "diff-list" });
+        for (const f of list) ul.appendChild(diffFindingLine(f, tag));
+        box.appendChild(ul);
+      }
+      if (d.changed && d.changed.length) {
+        box.appendChild(el("h4", { text: "Changed findings (" + d.changed.length + ")" }));
+        const ul = el("ul", { class: "diff-list" });
+        for (const c of d.changed) {
+          const what = (c.changes || []).join(", ");
+          const detail = c.severity_from !== c.severity_to ? "severity " + c.severity_from + " ? " + c.severity_to : "policy " + (c.policy_from || "none") + " ? " + (c.policy_to || "none");
+          ul.appendChild(el("li", null, el("strong", { text: "[changed] " }), "[" + (c.severity_to || "") + "] " + (c.tool || "") + " " + (c.rule_id || "") + (c.file ? " (" + c.file + ")" : "") + " ? " + detail + (what ? " (" + what + ")" : "")));
+        }
+        box.appendChild(ul);
+      }
+      if (!s.new && !s.fixed && !s.changed) box.appendChild(el("p", { class: "muted", text: "No new, fixed or changed findings between these jobs." }));
+    } catch (err) {
+      if (err.unauthorized) { showAuth("That token was rejected. Enter a valid token to continue."); return; }
+      box.appendChild(el("p", { class: "form-error", text: "Diff failed: " + (err.message || String(err)) }));
+    }
+  }
+
+  // ---------------------------------------------------------------------
   // Boot
   // ---------------------------------------------------------------------
 
@@ -902,6 +1080,7 @@
       renderActions();
       await loadStack();
       await refreshHistory();
+      await loadPolicy();
     } catch (err) {
       if (err.unauthorized) {
         showAuth(state.token ? "That token was rejected. Enter a valid token to continue." : "");
@@ -932,6 +1111,7 @@
         renderActions();
         await loadStack();
         await refreshHistory();
+        await loadPolicy();
       } catch (err) {
         state.token = "";
         showAuth(err.unauthorized ? "That token was rejected. Check the token or tokens file." : (err.message || String(err)));
@@ -991,6 +1171,13 @@
     });
     $("upload-btn").addEventListener("click", uploadFile);
     $("preview-close").addEventListener("click", hidePreview);
+    $("policy-refresh").addEventListener("click", loadPolicy);
+    $("waiver-form").addEventListener("submit", submitWaiver);
+    $("waiver-action").addEventListener("change", () => {
+      $("waiver-severity").disabled = $("waiver-action").value !== "override";
+    });
+    $("waiver-severity").disabled = true;
+    $("diff-run").addEventListener("click", runJobDiff);
   }
 
   document.addEventListener("DOMContentLoaded", () => {

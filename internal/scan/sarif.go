@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -192,6 +193,31 @@ func SARIF(r Report) SARIFDocument {
 		if f.Status == "existing" {
 			res.Suppressions = []SARIFSuppression{{Kind: "external", Justification: "finding present in the baseline report"}}
 		}
+		if f.Fails {
+			res.Properties["fails"] = true
+		}
+		if f.Policy != nil {
+			policyProps := map[string]any{
+				"ruleId":  f.Policy.RuleID,
+				"action":  f.Policy.Action,
+				"owner":   f.Policy.Owner,
+				"expires": f.Policy.Expires,
+			}
+			if f.Policy.Reason != "" {
+				policyProps["reason"] = f.Policy.Reason
+			}
+			if f.Policy.OriginalSeverity != "" {
+				policyProps["originalSeverity"] = f.Policy.OriginalSeverity
+				res.Properties["originalSeverity"] = f.Policy.OriginalSeverity
+			}
+			res.Properties["policy"] = policyProps
+			if f.Policy.Action == "allow" {
+				res.Suppressions = append(res.Suppressions, SARIFSuppression{
+					Kind:          "external",
+					Justification: fmt.Sprintf("allowed by policy rule %s (owner %s, expires %s)", f.Policy.RuleID, f.Policy.Owner, f.Policy.Expires),
+				})
+			}
+		}
 		if f.File != "" {
 			loc := SARIFLocation{PhysicalLocation: SARIFPhysicalLocation{
 				ArtifactLocation: SARIFArtifactLocation{URI: sarifURI(f.File)},
@@ -238,6 +264,22 @@ func SARIF(r Report) SARIFDocument {
 	}
 	if r.ChangedOnly != nil {
 		runProps["changedOnly"] = map[string]any{"since": r.ChangedOnly.Since, "files": len(r.ChangedOnly.Files), "droppedFindings": r.ChangedOnly.DroppedFindings}
+	}
+	if r.Policy != nil {
+		p := map[string]any{
+			"file":       r.Policy.File,
+			"version":    r.Policy.Version,
+			"rules":      r.Policy.Rules,
+			"pathRules":  r.Policy.PathRules,
+			"suppressed": r.Policy.Suppressed,
+			"overridden": r.Policy.Overridden,
+			"expired":    r.Policy.Expired,
+			"failing":    r.Summary.Failing,
+		}
+		if len(r.Policy.Warnings) > 0 {
+			p["warnings"] = r.Policy.Warnings
+		}
+		runProps["policy"] = p
 	}
 	doc.Runs[0].Properties = runProps
 	return doc

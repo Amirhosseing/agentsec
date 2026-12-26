@@ -78,7 +78,8 @@ Open the URL, paste the token if one is configured, and use the GUI. You can als
 - **Results** — exit-code badge (`OK`, `findings`, `tool error`, `canceled/timeout`), duration, raw text output, a collapsible pretty-printed `structuredContent.report` JSON, **Copy output**, **Download output** (`.txt`) and **Download report JSON** (`.json`, client-side Blob).
 - **Workspace files** — **Browse files** opens a read-only directory browser rooted at `--workspace` (folders first, sizes, symlinks shown but never followed, copy-path button). Files have a **Preview** button that shows a bounded text preview (≤ 64 KiB, binary files flagged, never rendered as HTML). When the caller is an operator and the server is not in `--read-only` mode, **Upload** sends a file (≤ 2 MiB) into the current workspace directory.
 - **Principal badge** — when a token is configured the top bar shows the caller's role and token name (for example `operator · alice`), and viewers get a `viewer · read-only` mode badge.
-- **Workspace confinement** — every path argument goes through the same validation as MCP: relative only, no `..`/drive/absolute paths, symlinks must resolve inside `--workspace`.
+- **Policy & triage** — lists `.agentsec/policy.yml` waivers and severity overrides with owner, expiry and active/expired state; operators (outside `--read-only`) can add a waiver (tool / rule ID / path / owner / expiry / reason / optional severity override) or remove one, and the policy file is rewritten atomically in canonical YAML (audit actions `policy_waiver_add` / `policy_waiver_remove`). Viewers and read-only servers see the policy but cannot change it. A **Compare jobs** control diffs two finished `agentsec_scan` jobs (older vs newer): new, fixed, changed (severity or policy) and unchanged findings.
+- **Workspace confinement** — every path argument goes through the same validation as MCP: relative only, no `..`/drive/absolute paths, symlinks must resolve inside `--workspace`. Policy writes are confined to `<workspace>/.agentsec/policy.yml`.
 
 ## JSON API
 
@@ -95,6 +96,10 @@ The GUI is a thin client over the MCP tool layer. All `/api/*` and `/metrics` ca
 | `GET /api/jobs/<id>` | Job snapshot: summary fields plus `progress` (retained output lines) and `result` (the MCP `CallResult`) once finished. |
 | `GET /api/jobs/<id>/events` | Server-Sent Events stream with `id:` on every frame: `event: progress` (JSON string line, id = 1-based line number), `event: result` (id `result`, the MCP `CallResult` JSON), `event: done` (id `done`). Replays lines already produced; `Last-Event-ID` resumes after a numeric line id, after `result` (only `done` remains) or after `done`. `404` for unknown/malformed ids. |
 | `DELETE /api/jobs/<id>` | Cancel a running job → `200 {"id":"...","canceled":true}`; operator only. The tool's context is canceled and the stream ends with a result (`exit_code: 124`). |
+| `GET /api/jobs/<id>/diff?against=<id>` | Compare two finished `agentsec_scan` jobs (`against` = older, path id = newer) → `{"schema":"agentsec.report.diff/v1","from":{...},"to":{...},"new":[Finding...],"fixed":[Finding...],"changed":[FindingChange...],"unchanged":N,"summary":{new,fixed,changed,unchanged,new_max_severity,fixed_max_severity}}`. `400` when `against` is missing or either job is not a finished scan with a JSON report; `404` for unknown/malformed ids. |
+| `GET /api/policy` | Policy state → `{"schema":"agentsec.web.policy/v1","file":".agentsec/policy.yml","exists":bool,"writable":bool,"valid"?:bool,"error"?,"policy"?,"rules"?:[{"rule","active"}],"paths"?,"expired":[ids]}`. `writable` is true only for operators outside `--read-only`. |
+| `POST /api/policy/waivers` | Add a waiver: body `{"tool"?,"rule_id"?,"path"?,"owner","reason"?,"expires","severity"?,"id"?}` (at least one matcher, owner + `YYYY-MM-DD` expiry required; `severity` makes it an override, otherwise it allows the finding). Creates `.agentsec/policy.yml` when missing and writes canonical YAML atomically → `201 {"rule","policy","active"}`. Operator only; `403` for viewers or `--read-only`, `409` when the existing policy is invalid, `400` for validation errors, `413`/`415` as above. Rate-limited when `--rate-limit` is set. |
+| `DELETE /api/policy/waivers/<id>` | Remove a waiver by id → `200 {"deleted":"<id>","policy":{...}}`; `404` unknown, `403` viewer/`--read-only`. |
 | `GET /api/workspace?path=DIR` | List a workspace directory (`""`/`.` = root) → `{"path":"<clean rel>","entries":[{"name","path","dir","size","symlink"}],"truncated":bool}`. Dirs first, hidden files included, symlinks reported but not followed, capped at 1000 entries. `400` for traversal, non-directories or missing paths. |
 | `GET /api/preview?path=FILE` | Read-only text preview → `{"path","size","truncated","binary","text?"}`. At most 64 KiB is returned; binary (NUL/invalid UTF-8) content sets `binary: true` with no `text`; directories, missing files, traversal and escaping symlinks → `400`. |
 | `POST /api/upload?path=FILE[&overwrite=1]` | Raw body (`Content-Type: application/octet-stream`, ≤ 2 MiB) written to a workspace file → `201 {"path","size"}`. Operator only and unavailable (`403`) in `--read-only` mode. Parent directory must already exist inside the workspace; existing files are refused (`400`) unless `overwrite=1`; symlinks and directories are never overwritten. `413` over 2 MiB, `415` for other content types. |
@@ -163,12 +168,12 @@ docker run --rm -d --name agentsec \
   -v "$PWD/workspace:/workspace" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/amirhosseing/agentsec:0.7.0
+  ghcr.io/amirhosseing/agentsec:0.8.0
 docker logs agentsec      # shows the listen line, never the token
 ```
 
 - Put the files you want to inspect in `./workspace`; the container workspace is `/workspace`, and every path in the GUI/API is relative to it.
-- The image listens on `0.0.0.0:8080` inside the container, so a token (or `--tokens-file`) is mandatory; the server refuses to start without it. Override the command to use a secret file: `docker run ... ghcr.io/amirhosseing/agentsec:0.7.0 web --listen 0.0.0.0:8080 --workspace /workspace --token-file /run/secrets/agentsec-web-token`.
+- The image listens on `0.0.0.0:8080` inside the container, so a token (or `--tokens-file`) is mandatory; the server refuses to start without it. Override the command to use a secret file: `docker run ... ghcr.io/amirhosseing/agentsec:0.8.0 web --listen 0.0.0.0:8080 --workspace /workspace --token-file /run/secrets/agentsec-web-token`.
 - **TLS and role tokens in a container:** mount a certificate/key pair and a tokens file read-only (files must be readable by UID `65532`) and override the listen address:
   ```sh
   docker run --rm -d --name agentsec \
@@ -176,13 +181,13 @@ docker logs agentsec      # shows the listen line, never the token
     --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
     --cap-drop ALL --security-opt no-new-privileges:true \
     -v "$PWD/workspace:/workspace:ro" -v "$PWD/certs:/certs:ro" \
-    ghcr.io/amirhosseing/agentsec:0.7.0 \
+    ghcr.io/amirhosseing/agentsec:0.8.0 \
     web --listen 0.0.0.0:8443 --workspace /workspace \
       --tls-cert /certs/cert.pem --tls-key /certs/key.pem --tokens-file /certs/tokens.json
   ```
 - **Read-only host mounts:** the container runs as UID/GID `65532`. Read-only scans, previews, browsing and `/metrics` work with a read-only bind mount or read-only rootfs; `agentsec_run_catalog`, `agentsec_run_incident` and GUI uploads need write access to `/workspace` (and the host mount). On Linux, either `chown -R 65532:65532 ./workspace` or use a named volume (Docker copies the `/workspace` ownership from the image into a new named volume).
-- **MCP in the same image:** `docker run ... ghcr.io/amirhosseing/agentsec:0.7.0 mcp serve --http 0.0.0.0:8765 --workspace /workspace --token-file /run/secrets/agentsec-mcp-token` (expose `8765` instead). MCP tokens use `AGENTSEC_MCP_TOKEN` or `--token`/`--token-file`/`--tokens-file`; `--tls-cert`/`--tls-key` work for MCP HTTP too.
-- **CLI in the same image:** `docker run --rm -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.7.0 version`, `... scan /workspace --format sarif`, or `... doctor --require-all`.
+- **MCP in the same image:** `docker run ... ghcr.io/amirhosseing/agentsec:0.8.0 mcp serve --http 0.0.0.0:8765 --workspace /workspace --token-file /run/secrets/agentsec-mcp-token` (expose `8765` instead). MCP tokens use `AGENTSEC_MCP_TOKEN` or `--token`/`--token-file`/`--tokens-file`; `--tls-cert`/`--tls-key` work for MCP HTTP too.
+- **CLI in the same image:** `docker run --rm -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.8.0 version`, `... scan /workspace --format sarif`, or `... doctor --require-all`.
 - **Audit log in a container:** keep the root filesystem read-only and mount a dedicated directory for the log, for example `-v "$PWD/audit:/audit" --audit-log /audit/agentsec.jsonl` (the file is created as UID `65532`). With a root-owned host directory, pre-create the file and `chown 65532`.
 
 ### Compose
@@ -202,7 +207,7 @@ Set `AGENTSEC_WORKSPACE=/path/to/files` to mount a different host directory. To 
 
 ```sh
 docker build -t agentsec:local .
-docker build --build-arg VERSION=0.7.0 --build-arg COMMIT="$(git rev-parse --short HEAD)" -t agentsec:local .
+docker build --build-arg VERSION=0.8.0 --build-arg COMMIT="$(git rev-parse --short HEAD)" -t agentsec:local .
 ```
 
 Base images can be overridden for mirrors or air-gapped registries with `--build-arg GO_IMAGE=... --build-arg RUNTIME_IMAGE=...`.
@@ -214,7 +219,7 @@ Base images can be overridden for mirrors or air-gapped registries with `--build
 1. HTTP, read-only rootfs, tmpfs `/tmp`: token required (`401` without it), `/healthz`, `/api/tools` (13 tools, operator role), `agentsec_tools` (8/8), `agentsec_validate_preflight` on a synthetic clean config, workspace listing, an SSE job stream, jobs list/snapshot, file preview, `/metrics` counters, a headless Chrome DOM render of the GUI (stack health 8/8, action forms incl. `agentsec_scan`, auth overlay hidden), and the image's own `agentsec web healthcheck`.
 2. TLS + role tokens: generated certificate mounted read-only with a `viewer`/`operator` tokens file; plain HTTP against the TLS port fails, viewer sees 11 read-only tools and gets `403` on upload, operator sees 13 tools, and `healthcheck --ca` succeeds over HTTPS.
 
-On `v*` tags it publishes multi-arch images to `ghcr.io/amirhosseing/agentsec` with `0.7.0`, `0.7`, `latest` tags, SBOM and build provenance (`provenance: mode=max`).
+On `v*` tags it publishes multi-arch images to `ghcr.io/amirhosseing/agentsec` with `0.8.0`, `0.7`, `latest` tags, SBOM and build provenance (`provenance: mode=max`).
 
 ## Limits
 
@@ -223,4 +228,5 @@ On `v*` tags it publishes multi-arch images to `ghcr.io/amirhosseing/agentsec` w
 - Jobs are in-memory and best-effort: restarting the server drops job history (at most 32 jobs and 2000 lines per job are kept), and cancelling kills the tool process and reports exit `124`. `/metrics` counters reset on restart.
 - Uploads are raw file writes capped at 2 MiB; there is no virus scanning, file-type allowlist or quota beyond the existing-parent and no-symlink rules. Previews return at most 64 KiB of text and skip binary files.
 - The GUI only exposes the thirteen allowlisted tools; it does not expose arbitrary CLI flags such as `mcpmap scan --active` or `--bin-dir` changes. Use the CLI or the API for the built-in actions.
+- Policy triage (add/remove waivers) edits `.agentsec/policy.yml` inside the workspace in canonical YAML; comments in an existing hand-written policy file are replaced on the first GUI edit. Write endpoints require an operator token, are refused in `--read-only` mode, and are audited (`policy_waiver_add` / `policy_waiver_remove`) without logging tokens. Job diffs compare only finished `agentsec_scan` jobs retained in memory. See [`policy.md`](policy.md).
 - `--workspace` is the only directory tools may read or write; run the server under a dedicated user/container and do not point it at directories you would not let the model read (or, without `--read-only`, write).

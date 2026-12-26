@@ -31,16 +31,21 @@ Flags:
   --output FILE           write the formatted report to FILE instead of stdout
   --sarif-output FILE     also write a merged SARIF 2.1.0 report to FILE
   --fail-on SEV           exit 2 when findings reach SEV: critical, high (default), medium, low, info or none
+  --policy FILE           agentsec.policy/v1 YAML/JSON policy: per-path thresholds, allowlist/override rules (owner + expiry)
   --baseline FILE         previous agentsec.report/v1 JSON: mark findings new/existing and fail only on new findings
   --changed-only          keep only findings in files changed since --since (plus untracked files); requires a git checkout
   --since REF             git commit/ref for --changed-only (default HEAD, i.e. working tree changes)
+  --annotations           emit GitHub Actions ::error / ::warning workflow commands for findings
+  --no-annotations        disable annotations even when GITHUB_ACTIONS=true
   --tools A,B             restrict scanners (default: all five)
   --repo OWNER/REPO       trustgate repository identity (default: derived from .git/config origin)
   --trustgate-context FILE  trustgate context JSON (branches, environments)
   --timeout DUR           per-scanner timeout (default 2m)
   --bin-dir DIR           directory containing the AgentSec tools (same as AGENTSEC_BIN_DIR)
 
-Exit codes: 0 clean, 2 findings at or above --fail-on, 1 scanner/setup error.
+Exit codes: 0 clean, 2 findings at or above the effective threshold, 1 scanner/setup error.
+With --policy, findings allowed by an active rule (owner + expiry) no longer count and
+path rules set per-file thresholds; an explicit --fail-on overrides all policy thresholds.
 Everything is offline and read-only; no scanned config is executed and no
 network request is made.`
 
@@ -51,9 +56,12 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	failOn := ""
 	repo := ""
 	contextPath := ""
+	policyPath := ""
 	baselinePath := ""
 	changedOnly := false
 	since := ""
+	annotations := false
+	noAnnotations := false
 	timeout := 2 * time.Minute
 	var toolList []string
 	var toolsSet bool
@@ -96,6 +104,17 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			failOn = val
+		case "--policy":
+			val, ok := mcpFlagValue(args, &i, "--policy")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: scan: --policy requires an agentsec.policy/v1 YAML or JSON file")
+				return 1
+			}
+			policyPath = val
+		case "--annotations":
+			annotations = true
+		case "--no-annotations":
+			noAnnotations = true
 		case "--baseline":
 			val, ok := mcpFlagValue(args, &i, "--baseline")
 			if !ok || strings.TrimSpace(val) == "" {
@@ -178,10 +197,11 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		fmt.Fprintf(env.stderr, "agentsec: scan: invalid --format %q (use text, json or sarif)\n", format)
 		return 1
 	}
-	normFailOn, err := scan.ValidateFailOn(failOn)
-	if err != nil {
-		fmt.Fprintf(env.stderr, "agentsec: scan: %v\n", err)
-		return 1
+	if strings.TrimSpace(failOn) != "" {
+		if _, err := scan.ValidateFailOn(failOn); err != nil {
+			fmt.Fprintf(env.stderr, "agentsec: scan: %v\n", err)
+			return 1
+		}
 	}
 	if toolsSet {
 		if _, err := scan.ParseTools(toolList); err != nil {
@@ -208,7 +228,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	}
 	report, err := scan.Run(context.Background(), scan.Options{
 		Root:             root,
-		FailOn:           normFailOn,
+		FailOn:           failOn,
 		Tools:            toolList,
 		Repo:             repo,
 		TrustgateContext: contextPath,
@@ -219,6 +239,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		BaselineFile:     baselinePath,
 		ChangedOnly:      changedOnly,
 		Since:            since,
+		PolicyFile:       policyPath,
 	})
 	if err != nil {
 		fmt.Fprintf(env.stderr, "agentsec: scan: %v\n", err)
@@ -252,6 +273,17 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 			return 1
 		}
 		fmt.Fprintf(env.stderr, "agentsec: scan: SARIF written to %s\n", sarifOutputPath)
+	}
+	wantAnnotations := annotations
+	if noAnnotations {
+		wantAnnotations = false
+	} else if !wantAnnotations && strings.EqualFold(os.Getenv("GITHUB_ACTIONS"), "true") {
+		wantAnnotations = true
+	}
+	if wantAnnotations {
+		if text := scan.Annotations(report); text != "" {
+			fmt.Fprint(env.stderr, text)
+		}
 	}
 	return report.Summary.ExitCode
 }

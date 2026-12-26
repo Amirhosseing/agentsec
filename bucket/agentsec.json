@@ -1,0 +1,35 @@
+{
+  "version": "0.7.0",
+  "description": "Unified CLI, bundle and MCP server for the Agent Security Stack",
+  "homepage": "https://github.com/Amirhosseing/agentsec",
+  "license": "Apache-2.0",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/Amirhosseing/agentsec/releases/download/v0.7.0/agentsec_0.7.0_windows_amd64.zip",
+      "hash": "94b9be29a29c9aee08f333d8dbe33f81d1fe43f9c78ddf3d1fdb0d242144bb28",
+      "extract_dir": "agentsec_0.7.0_windows_amd64"
+    }
+  },
+  "bin": [
+    "agentsec.exe",
+    "mcpmap.exe",
+    "aig.exe",
+    "agentir.exe",
+    "trustgate.exe",
+    "preflight-detect.exe",
+    "agent-preflight.exe",
+    "preflight.exe",
+    "agent-catalog.exe"
+  ],
+  "checkver": {
+    "github": "https://github.com/Amirhosseing/agentsec"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/Amirhosseing/agentsec/releases/download/v$version/agentsec_$version_windows_amd64.zip",
+        "extract_dir": "agentsec_$version_windows_amd64"
+      }
+    }
+  }
+}

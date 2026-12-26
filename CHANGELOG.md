@@ -7,11 +7,52 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 ### Planned
 
 - Single-binary workspace build (compile tool CLIs into one binary) if the tool repos converge on shared library packages.
-- `agentsec init` workspace scaffolding and config file.
-- Additional recipes: `mcpmap → aig build --mcpmap → catalog import` pipeline, AgentIR → Preflight Detect replay.
-- Signed bundle metadata, SBOM per archive, SLSA provenance.
-- Shell completion (`agentsec completions bash|zsh|fish|powershell`).
+- Additional recipes (for example AgentIR -> Preflight Detect replay) and native harness parsers for agent gateways and WebUI/agent chats.
+- OIDC/SSO front end for the web GUI and images per tool repository.
 - Windows arm64 bundle when all tools publish that asset.
+
+## [0.8.0] - 2026-12-27
+
+Policy-as-code scanning (`--policy`), GitHub Action v3 (baseline artifact, `fail-on: auto`, inline annotations, `policy-file`, `sarif-category`), web GUI policy triage and job diffs, `agentsec tui`, shell completions, release packaging (Homebrew/Scoop/winget, MCP Registry `server.json`, cosign signing), CodeQL/Scorecard and a nightly cross-repository stack E2E workflow.
+
+### Added
+
+- **Policy-as-code (`internal/policy`, `agentsec scan --policy FILE`):**
+  - New `agentsec.policy/v1` policy format: strict dependency-free YAML subset (block mappings/sequences, scalars, quoted strings, flat flow lists, comments) or JSON; rejects unknown fields, tabs, anchors/tags, flow mappings, duplicate keys, multi-document input, invalid globs and `..`/absolute patterns before any scanner runs. Limits: 1 MiB, 200 rules, 100 path entries.
+  - `fail_on` default threshold and `paths[]` per-path thresholds (`pattern`, `fail_on`, optional `tools` filter; first matching entry wins; `pattern: "**"` + `tools` applies to findings without a file path). Explicit `--fail-on` overrides policy thresholds.
+  - `rules[]` allowlist / severity overrides (`id`, required `owner` and inclusive `expires` date in UTC, optional `reason`, `tool`, `rule_id` glob, `path` glob, `severity`): first active matching rule wins; findings without `severity` are allowed (suppressed), with `severity` they are overridden and keep the original severity. Expired rules are never applied and are listed in `policy.expired` with warnings in the report, text output and progress lines.
+  - Findings gain `policy: {rule_id, action, owner, reason?, expires, original_severity?}` and `fails`; reports gain a top-level `policy` block `{file, version, rules, path_rules, suppressed, overridden, expired[], warnings?}` and summary `suppressed`/`overridden`/`failing`; effective severities feed summary counts, max severity, baseline new counters, SARIF levels, exit codes. Allowed findings get SARIF external suppressions (rule, owner, expiry) and are omitted from annotations; overridden findings carry `properties.originalSeverity`.
+  - CLI flags `--policy FILE`, `--annotations`, `--no-annotations` (annotations auto-enable when `GITHUB_ACTIONS=true`); `internal/scan.Annotations` emits escaped GitHub workflow commands (`::error` for failing findings, `::warning` for other non-suppressed medium+ findings). MCP `agentsec_scan` accepts `policy` (workspace-relative path); JSON Schema `schemas/agentsec.report.v1.schema.json` updated and validated in tests (`TestReportMatchesPublishedSchema`).
+  - `internal/scan.DiffReports` (`agentsec.report.diff/v1`): new/fixed/changed/unchanged comparison of two reports by fingerprint.
+- **GitHub Action v3 (`action.yml`, `scripts/action/scan.mjs`):**
+  - `fail-on` default is now `auto`: on pull requests the action downloads the newest non-expired baseline artifact (`baseline-artifact`, default `agentsec-baseline`) produced on the default branch (`actions: read`, REST API, zip extracted with `tar`) and fails only on **new** findings at/above `high`; when no baseline exists it logs a notice and falls back to `high`. `fail-on: new` always tries the baseline; explicit thresholds work with `baseline-file` or `baseline-file: auto`.
+  - New inputs `policy-file`, `baseline-artifact`, `upload-baseline` (default true: pushes to the default branch upload the report with `actions/upload-artifact` v7, overwrite, 30 days), `annotations` (default true), `sarif-category` (default `agentsec`, for matrix jobs). New output `baseline-used` and internal `report-written`.
+  - Sticky comment and job summary now include the policy line (suppressed/overridden/expired), baseline source, `allowed by <rule>` notes and override arrows; annotations are passed explicitly (`--annotations`/`--no-annotations`).
+  - `scripts/action/test-action.py` extended from 3 to **6 scenarios** (explicit baseline file, push with no API calls, PR + downloaded baseline artifact, missing baseline fallback, policy file with allowed findings/annotations) against the mock GitHub API.
+- **Web GUI policy triage and job diffs (`internal/webui/triage.go`, static UI):**
+  - `GET /api/policy` (exists/valid/policy/rules with active flag/expired/writable), `POST /api/policy/waivers` (add waiver or severity override; validates, creates or updates `.agentsec/policy.yml` atomically in canonical YAML), `DELETE /api/policy/waivers/{id}` (remove). Operator-only, refused with `403` for viewer tokens and in `--read-only` mode, rate-limited, audited (`policy_waiver_add` / `policy_waiver_remove`, actor/role/remote IP, no tokens).
+  - `GET /api/jobs/{id}/diff?against={otherId}` compares two finished `agentsec_scan` jobs (`agentsec.report.diff/v1`). New **Policy & triage** section in the SPA lists waivers with active/expired state, provides add/remove controls and a **Compare jobs** control with side-by-side new/fixed/changed lists.
+- **CLI:** `agentsec tui [--workspace DIR] [--bin-dir DIR]` line-oriented dashboard (tool availability, active policy summary, menu for tools, doctor, scan and a detailed policy view with active/EXPIRED rules); `agentsec completion bash|zsh|fish|powershell` static completion scripts for commands and scan flags. `agentsec init` now scaffolds `.agentsec/policy.yml` (valid starter with commented examples) and its generated workflow uses Action v3 (`fail-on: auto`, `policy-file`, `upload-baseline`, `actions: read`).
+- **Distribution and release supply chain:**
+  - In-repo packaging: `Formula/agentsec.rb`, `bucket/agentsec.json` (all nine executables), `packaging/winget/Amirhosseing.Agentsec.yaml`, and `scripts/update_packaging.py` (deterministic, idempotent refresh from release `checksums.txt`); the release workflow runs it after publishing and commits updated manifests to `main`. `docs/distribution.md` documents Homebrew/Scoop/winget, Docker, `go install`, completions, release verification, Marketplace steps and MCP Registry publishing.
+  - `server.json` (MCP Registry schema `2025-12-11`, name `io.github.amirhosseing/agentsec`, OCI package `ghcr.io/amirhosseing/agentsec:<version>` with `mcp serve --stdio --read-only`), `glama.json` maintainer claim, and Dockerfile label `io.modelcontextprotocol.server.name` for package ownership. Validated against the fetched registry schema in development; publishing to the registry/Marketplace is a manual step.
+  - Release workflow now signs every archive, SBOM and `checksums.txt` with keyless cosign (`sigstore/cosign-installer` v4.1.4, `cosign sign-blob --bundle`) and verifies both `gh attestation verify` and `cosign verify-blob` before publishing.
+  - New `.github/workflows/codeql.yml` (CodeQL Go) and `.github/workflows/scorecard.yml` (OpenSSF Scorecard) with SHA-pinned actions; README documents cosign verification.
+- **CI reliability and cross-repo E2E:** `.github/workflows/ci.yml` pins `macos-15-intel`, adds top-level `concurrency` and job timeouts, compiles `scripts/update_packaging.py`; new `.github/workflows/stack-e2e.yml` (nightly cron + `workflow_dispatch`) checks out all eight tool repositories plus both demo repositories, builds every tool from `main`, assembles a bundle, runs the bundle smoke test, MCP smoke, Action runner test and scans both demo repos with the source-built bundle, uploading the demo reports.
+- **Docs:** new [`docs/policy.md`](docs/policy.md) (policy reference, precedence, report/SARIF/annotation effects, GUI API), [`docs/code-scanning.md`](docs/code-scanning.md) (baseline artifact flow, annotations, PR comments, matrix jobs, code-scanning triage guidance, limits), [`docs/distribution.md`](docs/distribution.md); README and `docs/web.md` updated for v0.8.0.
+- **Tests:** policy parser/glob/decision/render unit tests; scan policy integration tests (allow/override/expiry/path thresholds/explicit `--fail-on` override/baseline interaction), annotation escaping, report diff, published JSON Schema validation; CLI tests for `--policy`/annotations, `init` policy, `completion` and `tui`; MCP `agentsec_scan` policy test; webui policy API (validation, viewer/read-only `403`, audit, broken policy) and job diff API tests. `scripts/smoke-test.sh` 18 -> **19 checks** (policy allow-all + partial allowlist with annotations), `scripts/mcp-smoke-test.py` 32 -> **33 checks** (policy mode).
+
+### Changed
+
+- Version bumped to **0.8.0** (`internal/version/version.go`, `action.yml` default version, Dockerfile ARGs, `compose.yaml`, README/docs/integrations tags and SVG pill).
+- `agentsec scan` fail-on validation: an empty `--fail-on` no longer pre-normalises to `high`, so a policy `fail_on` can take effect; MCP `agentsec_scan` behaves the same.
+- `agentsec init` produces one additional file (`.agentsec/policy.yml`) and a v3 workflow; `.agentsec/README.md` mentions the policy.
+
+### Notes and limits
+
+- Policy YAML is a strict subset (no anchors, tags, block scalars, flow mappings or includes); GUI policy edits rewrite the file in canonical YAML and drop comments.
+- Baseline artifacts are per-repository, retained 30 days and overwritten on each default-branch push; matrix jobs need distinct `sarif-file`/`report-file`/`sarif-category` values and should disable `comment-pr`/`upload-baseline` on all but one job.
+- `server.json` is schema-validated but not yet published to the MCP Registry; GitHub Marketplace publishing and winget-pkgs submission remain manual steps. `agentsec completion` emits static scripts; `agentsec tui` is line-oriented (no raw-mode full-screen UI).
 
 ## [0.7.0] - 2026-12-22
 
@@ -245,7 +286,8 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.5.0

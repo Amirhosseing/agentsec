@@ -37,6 +37,14 @@ func Text(r Report) string {
 		fmt.Fprintf(&b, "\nbaseline: %d baseline finding(s) · new %d (critical %d, high %d, medium %d, low %d, info %d; max %s) · existing %d · fixed %d\n",
 			bd.BaselineFindings, bd.New, bd.NewCritical, bd.NewHigh, bd.NewMedium, bd.NewLow, bd.NewInfo, bd.NewMaxSeverity, bd.Existing, bd.Fixed)
 	}
+	if r.Policy != nil {
+		pi := r.Policy
+		fmt.Fprintf(&b, "\npolicy: %s (%s, %d rule(s), %d path rule(s)): %d suppressed, %d overridden, %d expired\n",
+			pi.File, pi.Version, pi.Rules, pi.PathRules, pi.Suppressed, pi.Overridden, len(pi.Expired))
+		for _, warning := range pi.Warnings {
+			fmt.Fprintf(&b, "policy warning: %s\n", warning)
+		}
+	}
 	if len(r.Findings) > 0 {
 		fmt.Fprintf(&b, "\nfindings (%d):\n", len(r.Findings))
 		for _, f := range r.Findings {
@@ -54,7 +62,15 @@ func Text(r Report) string {
 			case "existing":
 				statusTag = " [existing]"
 			}
-			fmt.Fprintf(&b, "  [%s]%s %s %s  %s\n", f.Severity, statusTag, f.Tool, f.RuleID, f.Title)
+			policyTag := ""
+			if f.Policy != nil {
+				if f.Policy.Action == "allow" {
+					policyTag = fmt.Sprintf(" [allowed:%s]", f.Policy.RuleID)
+				} else if f.Policy.OriginalSeverity != "" {
+					policyTag = fmt.Sprintf(" [policy:%s %s->%s]", f.Policy.RuleID, f.Policy.OriginalSeverity, f.Severity)
+				}
+			}
+			fmt.Fprintf(&b, "  [%s]%s%s %s %s  %s\n", f.Severity, statusTag, policyTag, f.Tool, f.RuleID, f.Title)
 			if f.Message != "" {
 				fmt.Fprintf(&b, "      %s\n", oneLine(f.Message, 300))
 			}
@@ -67,12 +83,18 @@ func Text(r Report) string {
 		}
 	}
 	s := r.Summary
-	fmt.Fprintf(&b, "\nsummary: %d findings (critical %d, high %d, medium %d, low %d, info %d)  max severity: %s\n",
+	fmt.Fprintf(&b, "\nsummary: %d findings (critical %d, high %d, medium %d, low %d, info %d)  max severity: %s",
 		s.Findings, s.Critical, s.High, s.Medium, s.Low, s.Info, s.MaxSeverity)
+	if r.Policy != nil {
+		fmt.Fprintf(&b, "  suppressed: %d, overridden: %d, failing: %d", s.Suppressed, s.Overridden, s.Failing)
+	}
+	b.WriteByte('\n')
 	switch s.ExitCode {
 	case 2:
 		if r.Baseline != nil {
 			fmt.Fprintf(&b, "exit code: 2 (new findings at or above %s)\n", r.FailOn)
+		} else if r.Policy != nil && r.Policy.PathRules > 0 {
+			fmt.Fprintln(&b, "exit code: 2 (findings at or above fail-on/policy thresholds)")
 		} else {
 			fmt.Fprintf(&b, "exit code: 2 (findings at or above %s)\n", r.FailOn)
 		}
@@ -98,6 +120,9 @@ func OneLine(r Report) string {
 	}
 	if r.ChangedOnly != nil {
 		line += fmt.Sprintf("; changed-only since %s (%d file(s))", r.ChangedOnly.Since, len(r.ChangedOnly.Files))
+	}
+	if r.Policy != nil {
+		line += fmt.Sprintf("; policy: %d suppressed, %d overridden, %d failing", r.Policy.Suppressed, r.Policy.Overridden, r.Summary.Failing)
 	}
 	return line
 }

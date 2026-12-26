@@ -1,0 +1,146 @@
+name: stack e2e (all tools from main)
+
+# Nightly (and on-demand) cross-repository integration test: builds all eight
+# Agent Security Stack tools from their repositories' main branches, assembles
+# an AgentSec bundle from those binaries, and runs the bundle smoke tests, the
+# MCP smoke + Action runner tests and scans of both demo repositories. This
+# catches contract drift between tool repositories before a release, not after.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stack-e2e
+  cancel-in-progress: true
+
+jobs:
+  stack-e2e:
+    name: build all 8 tools from main + bundle e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: agentsec
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/agent-catalog
+          path: _stack/agent-catalog
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/mcpmap
+          path: _stack/mcpmap
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/agent-identity-graph
+          path: _stack/agent-identity-graph
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/agentir
+          path: _stack/agentir
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/trustgate
+          path: _stack/trustgate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/preflight-detect
+          path: _stack/preflight-detect
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/agent-preflight
+          path: _stack/agent-preflight
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/preflight
+          path: _stack/preflight
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/preflight-demo
+          path: _stack/preflight-demo
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amirhosseing/agent-preflight-demo
+          path: _stack/agent-preflight-demo
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Build agentsec and all eight tools from main
+        working-directory: agentsec
+        run: |
+          set -euo pipefail
+          export VERSION=0.0.0-stack-e2e COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
+          mkdir -p dist/bundle/share
+          go build -o dist/bundle/agentsec ./cmd/agentsec
+          while read -r binary repo cmd; do
+            (cd "../_stack/${repo}" && go build -o "../../agentsec/dist/bundle/${binary}" "./cmd/${cmd}")
+          done <<'TOOLS'
+          agent-catalog agent-catalog agent-catalog
+          mcpmap mcpmap mcpmap
+          aig agent-identity-graph aig
+          agentir agentir agentir
+          trustgate trustgate trustgate
+          preflight-detect preflight-detect preflight-detect
+          agent-preflight agent-preflight agent-preflight
+          preflight preflight preflight
+          TOOLS
+          mkdir -p dist/bundle/share/aig/examples/demo dist/bundle/share/agentir/examples/demo dist/bundle/share/preflight-detect
+          cp ../_stack/agent-identity-graph/examples/demo/snapshot.json dist/bundle/share/aig/examples/demo/snapshot.json
+          cp -R ../_stack/agentir/examples/demo/home dist/bundle/share/agentir/examples/demo/home
+          cp -R ../_stack/preflight-detect/rules ../_stack/preflight-detect/fixtures dist/bundle/share/preflight-detect/
+          cp -R docs examples integrations schemas dist/bundle/
+          cp README.md LICENSE dist/bundle/
+          python3 scripts/make-sbom.py --bundle dist/bundle --version 0.0.0 --platform linux/amd64 \
+            --timestamp 2026-01-01T00:00:00Z --output dist/bundle/sbom.cdx.json
+          ls -la dist/bundle
+
+      - name: Bundle smoke test (18+ checks incl. scan, baseline, policy, verify, pipeline)
+        working-directory: agentsec
+        run: bash scripts/smoke-test.sh dist/bundle
+
+      - name: MCP smoke test (stdio + Streamable HTTP)
+        working-directory: agentsec
+        run: python3 scripts/mcp-smoke-test.py dist/bundle
+
+      - name: GitHub Action runner test (mock GitHub API)
+        working-directory: agentsec
+        run: python3 scripts/action/test-action.py dist/bundle
+
+      - name: Scan both demo repositories with the source-built bundle
+        working-directory: agentsec
+        run: |
+          set -euo pipefail
+          ./dist/bundle/agentsec scan ../_stack/preflight-demo --format json --fail-on none --output ../demo-preflight-demo.json
+          ./dist/bundle/agentsec scan ../_stack/agent-preflight-demo --format json --fail-on none --output ../demo-agent-preflight-demo.json
+          python3 - <<'PY'
+          import json
+          for name in ("preflight-demo", "agent-preflight-demo"):
+              doc = json.load(open(f"../demo-{name}.json", encoding="utf-8"))
+              s = doc["summary"]
+              assert doc["schema"] == "agentsec.report/v1", name
+              assert s["exit_code"] == 0, (name, s)
+              assert s["findings"] > 0, (name, s)
+              assert s["tools_error"] == 0, (name, s)
+              print(f"{name}: {s['findings']} findings, exit 0")
+          PY
+
+      - name: Upload stack e2e demo reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stack-e2e-demo-reports
+          path: |
+            demo-preflight-demo.json
+            demo-agent-preflight-demo.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,58 @@
+# Refreshed by the release workflow (scripts/update_packaging.py) from checksums.txt.
+# Submitting this manifest to microsoft/winget-pkgs is a manual step (wingetcreate submit).
+PackageIdentifier: Amirhosseing.Agentsec
+PackageVersion: 0.7.0
+PackageLocale: en-US
+Publisher: Amirhosseing
+PublisherUrl: https://github.com/Amirhosseing
+PublisherSupportUrl: https://github.com/Amirhosseing/agentsec/issues
+PackageName: AgentSec
+PackageUrl: https://github.com/Amirhosseing/agentsec
+License: Apache-2.0
+LicenseUrl: https://github.com/Amirhosseing/agentsec/blob/main/LICENSE
+ShortDescription: Unified CLI, bundle and MCP server for the Agent Security Stack
+Description: >-
+  AgentSec runs the eight tools of the Agent Security Stack from one offline
+  CLI and versioned bundle: agent-preflight, preflight, trustgate,
+  preflight-detect, Agent Identity Graph, AgentIR, MCPMap and Agent Catalog.
+  It adds unified multi-scanner reports (JSON/SARIF), an MCP server, a web
+  GUI, a Docker image and a GitHub Action.
+Moniker: agentsec
+Tags:
+  - security
+  - ai
+  - mcp
+  - agents
+  - devsecops
+  - sbom
+ReleaseNotesUrl: https://github.com/Amirhosseing/agentsec/releases/latest
+Documentations:
+  - DocumentLabel: Documentation
+    DocumentUrl: https://github.com/Amirhosseing/agentsec#readme
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    InstallerUrl: https://github.com/Amirhosseing/agentsec/releases/download/v0.7.0/agentsec_0.7.0_windows_amd64.zip
+    InstallerSha256: 94b9be29a29c9aee08f333d8dbe33f81d1fe43f9c78ddf3d1fdb0d242144bb28
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\agentsec.exe
+        PortableCommandAlias: agentsec
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\mcpmap.exe
+        PortableCommandAlias: mcpmap
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\aig.exe
+        PortableCommandAlias: aig
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\agentir.exe
+        PortableCommandAlias: agentir
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\trustgate.exe
+        PortableCommandAlias: trustgate
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\preflight-detect.exe
+        PortableCommandAlias: preflight-detect
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\agent-preflight.exe
+        PortableCommandAlias: agent-preflight
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\preflight.exe
+        PortableCommandAlias: preflight
+      - RelativeFilePath: agentsec_0.7.0_windows_amd64\agent-catalog.exe
+        PortableCommandAlias: agent-catalog
+ManifestType: singleton
+ManifestVersion: 1.6.0

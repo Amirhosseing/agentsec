@@ -116,6 +116,54 @@ grep -q '"status": "existing"' "$OUT/scan-baseline.json" || fail "baseline findi
 grep -q '"suppressions"' "$OUT/scan-baseline.sarif" || fail "baseline SARIF missing suppressions"
 ok "agentsec scan --baseline: re-run marks 32 findings existing, 0 new, exit 0, SARIF suppressions"
 
+# Policy-as-code: active allowlist rules suppress matching findings; an explicit
+# --fail-on and inline annotations are exercised too.
+cat >"$OUT/policy-allow.yml" <<'YAML'
+version: agentsec.policy/v1
+fail_on: high
+rules:
+  - id: smoke-trustgate
+    owner: smoke@example.com
+    expires: 2099-01-01
+    tool: trustgate
+  - id: smoke-pd
+    owner: smoke@example.com
+    expires: 2099-01-01
+    tool: preflight-detect
+  - id: smoke-aig
+    owner: smoke@example.com
+    expires: 2099-01-01
+    tool: aig
+  - id: smoke-preflight
+    owner: smoke@example.com
+    expires: 2099-01-01
+    tool: preflight
+  - id: smoke-agent-preflight
+    owner: smoke@example.com
+    expires: 2099-01-01
+    tool: agent-preflight
+YAML
+expect_exit 0 as scan . --format json --policy "$OUT/policy-allow.yml" --output "$OUT/scan-policy.json" >policy.out 2>policy.err
+grep -q '"suppressed": 32' "$OUT/scan-policy.json" || fail "policy scan suppressed != 32"
+grep -q '"failing": 0' "$OUT/scan-policy.json" || fail "policy scan failing != 0"
+grep -q '"action": "allow"' "$OUT/scan-policy.json" || fail "policy scan findings missing allow decision"
+grep -q '"policy": {' "$OUT/scan-policy.json" || fail "policy scan missing policy block"
+cat >"$OUT/policy-partial.yml" <<'YAML'
+version: agentsec.policy/v1
+fail_on: critical
+rules:
+  - id: smoke-allow-trustgate
+    owner: smoke@example.com
+    expires: 2099-01-01
+    tool: trustgate
+YAML
+expect_exit 2 as scan . --format json --policy "$OUT/policy-partial.yml" --annotations --output "$OUT/scan-policy-partial.json" >policy-partial.out 2>policy-partial.err
+grep -q '"suppressed": 1' "$OUT/scan-policy-partial.json" || fail "partial policy suppressed != 1"
+if grep -q '"failing": 0' "$OUT/scan-policy-partial.json"; then fail "partial policy should have failing findings"; fi
+grep -q '^::error ' policy-partial.err || fail "policy scan annotations missing ::error lines"
+grep -q '^::warning ' policy-partial.err || fail "policy scan annotations missing ::warning lines"
+ok "agentsec scan --policy: 32 suppressed -> exit 0; partial allowlist -> exit 2 with annotations"
+
 step "bundle integrity verification (agentsec verify)"
 as verify "$BUNDLE" >verify.txt
 grep -q 'verified 9/9 files against sbom.cdx.json' verify.txt || fail "agentsec verify failed: $(cat verify.txt)"

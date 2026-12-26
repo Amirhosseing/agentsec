@@ -585,6 +585,13 @@ func (s *Server) audit(ctx context.Context, tool string, rawArgs json.RawMessage
 	_, _ = s.opts.AuditLog.Write(append(line, '\n'))
 }
 
+// RecordAudit writes one audit line for an action performed outside a tool call
+// (for example a web GUI policy waiver change). It is a no-op when no AuditLog
+// is configured. The action name is recorded in the "tool" field.
+func (s *Server) RecordAudit(ctx context.Context, action string, rawArgs json.RawMessage, res CallResult) {
+	s.audit(ctx, action, rawArgs, 0, res)
+}
+
 // ToolDefs returns the definitions of all enabled tools in catalog order.
 func (s *Server) ToolDefs() []ToolDef { return s.toolDefs() }
 
@@ -728,6 +735,10 @@ func (s *Server) toolDefs() []ToolDef {
 				"baseline": map[string]any{
 					"type":        "string",
 					"description": "Optional previous agentsec.report/v1 JSON file inside the workspace: findings are marked new/existing and only new findings can make the scan exit 2.",
+				},
+				"policy": map[string]any{
+					"type":        "string",
+					"description": "Optional agentsec.policy/v1 YAML or JSON policy file inside the workspace: per-path thresholds, allowlisted findings (owner + expiry) and severity overrides.",
 				},
 				"changed_only": map[string]any{
 					"type":        "boolean",
@@ -1141,6 +1152,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		Repo        string   `json:"repo"`
 		Context     string   `json:"context"`
 		Baseline    string   `json:"baseline"`
+		Policy      string   `json:"policy"`
 		ChangedOnly bool     `json:"changed_only"`
 		Since       string   `json:"since"`
 	}
@@ -1151,9 +1163,10 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 	if err != nil {
 		return errorResult(toolName, "format "+err.Error())
 	}
-	failOn, err := scan.ValidateFailOn(args.FailOn)
-	if err != nil {
-		return errorResult(toolName, err.Error())
+	if strings.TrimSpace(args.FailOn) != "" {
+		if _, err := scan.ValidateFailOn(args.FailOn); err != nil {
+			return errorResult(toolName, err.Error())
+		}
 	}
 	var tools []string
 	if len(args.Tools) > 0 {
@@ -1190,13 +1203,20 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 			return errorResult(toolName, "baseline: "+err.Error())
 		}
 	}
+	policyAbs := ""
+	if strings.TrimSpace(args.Policy) != "" {
+		policyAbs, _, err = s.resolveExisting(args.Policy, false)
+		if err != nil {
+			return errorResult(toolName, "policy: "+err.Error())
+		}
+	}
 	since := strings.TrimSpace(args.Since)
 	if since != "" && !args.ChangedOnly {
 		return errorResult(toolName, "since requires changed_only")
 	}
 	report, err := scan.Run(ctx, scan.Options{
 		Root:             rootAbs,
-		FailOn:           failOn,
+		FailOn:           args.FailOn,
 		Tools:            tools,
 		Repo:             repo,
 		TrustgateContext: contextAbs,
@@ -1209,6 +1229,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		DataDir:      toolset.DataDir,
 		Progress:     func(line string) { emitProgress(ctx, line) },
 		BaselineFile: baselineAbs,
+		PolicyFile:   policyAbs,
 		ChangedOnly:  args.ChangedOnly,
 		Since:        since,
 	})

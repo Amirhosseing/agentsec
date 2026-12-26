@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Amirhosseing/agentsec/internal/policy"
 	"github.com/Amirhosseing/agentsec/internal/toolset"
 	"github.com/Amirhosseing/agentsec/internal/version"
 )
@@ -49,7 +50,9 @@ type Options struct {
 	// Root is the directory to scan (absolute, or relative to the process cwd).
 	Root string
 	// FailOn is the minimum severity (critical, high, medium, low, info, none)
-	// that makes the scan exit code 2. Default high.
+	// that makes the scan exit code 2. When empty, the policy's fail_on is used
+	// if set, otherwise DefaultFailOn. An explicit value (including "none")
+	// overrides all policy thresholds.
 	FailOn string
 	// Tools optionally restricts which scanners run. Nil means DefaultTools.
 	Tools []string
@@ -87,20 +90,48 @@ type Options struct {
 	Since string
 	// ChangedFilesFn overrides git-based change detection (used by tests).
 	ChangedFilesFn func(root, since string) ([]string, error)
+	// PolicyFile optionally points at an agentsec.policy/v1 YAML/JSON policy
+	// file: per-path thresholds, allowlisted findings (owner + expiry) and
+	// severity overrides.
+	PolicyFile string
+}
+
+// FindingPolicy records the policy rule that matched a finding.
+type FindingPolicy struct {
+	RuleID           string `json:"rule_id"`
+	Action           string `json:"action"` // allow | override
+	Owner            string `json:"owner"`
+	Reason           string `json:"reason,omitempty"`
+	Expires          string `json:"expires"`
+	OriginalSeverity string `json:"original_severity,omitempty"`
+}
+
+// PolicyInfo summarises how the scan policy affected a report.
+type PolicyInfo struct {
+	File       string   `json:"file"`
+	Version    string   `json:"version"`
+	Rules      int      `json:"rules"`
+	PathRules  int      `json:"path_rules"`
+	Suppressed int      `json:"suppressed"`
+	Overridden int      `json:"overridden"`
+	Expired    []string `json:"expired"`
+	Warnings   []string `json:"warnings,omitempty"`
 }
 
 // Finding is one normalised security finding from any scanner.
 type Finding struct {
-	Tool        string `json:"tool"`
-	RuleID      string `json:"rule_id"`
-	Title       string `json:"title,omitempty"`
-	Severity    string `json:"severity"` // critical, high, medium, low, info
-	Message     string `json:"message,omitempty"`
-	File        string `json:"file,omitempty"` // workspace-relative, forward slashes
-	Line        int    `json:"line,omitempty"`
-	Suggestion  string `json:"suggestion,omitempty"`
-	Fingerprint string `json:"fingerprint"`
-	Status      string `json:"status,omitempty"` // new | existing (only with a baseline)
+	Tool        string         `json:"tool"`
+	RuleID      string         `json:"rule_id"`
+	Title       string         `json:"title,omitempty"`
+	Severity    string         `json:"severity"` // critical, high, medium, low, info
+	Message     string         `json:"message,omitempty"`
+	File        string         `json:"file,omitempty"` // workspace-relative, forward slashes
+	Line        int            `json:"line,omitempty"`
+	Suggestion  string         `json:"suggestion,omitempty"`
+	Fingerprint string         `json:"fingerprint"`
+	Status      string         `json:"status,omitempty"` // new | existing (only with a baseline)
+	Policy      *FindingPolicy `json:"policy,omitempty"`
+	Fails       bool           `json:"fails,omitempty"` // true when this finding makes the scan exit 2
 }
 
 // ToolResult reports what happened for one scanner.
@@ -128,6 +159,9 @@ type Summary struct {
 	Info           int    `json:"info"`
 	MaxSeverity    string `json:"max_severity"`
 	FailOn         string `json:"fail_on"`
+	Suppressed     int    `json:"suppressed"`
+	Overridden     int    `json:"overridden"`
+	Failing        int    `json:"failing"`
 	ExitCode       int    `json:"exit_code"`
 }
 
@@ -141,6 +175,7 @@ type Report struct {
 	Summary     Summary          `json:"summary"`
 	Baseline    *BaselineDiff    `json:"baseline,omitempty"`
 	ChangedOnly *ChangedOnlyInfo `json:"changed_only,omitempty"`
+	Policy      *PolicyInfo      `json:"policy,omitempty"`
 	Tools       []ToolResult     `json:"tools"`
 	Findings    []Finding        `json:"findings"`
 }
@@ -242,9 +277,28 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	if err != nil || !info.IsDir() {
 		return Report{}, fmt.Errorf("scan root %q is not a directory", opts.Root)
 	}
-	failOn, err := ValidateFailOn(opts.FailOn)
-	if err != nil {
-		return Report{}, err
+	var pol *policy.Policy
+	policyDisplay := ""
+	if strings.TrimSpace(opts.PolicyFile) != "" {
+		loaded, perr := policy.Load(opts.PolicyFile)
+		if perr != nil {
+			return Report{}, perr
+		}
+		pol = &loaded
+		policyDisplay = displayPolicyPath(absRoot, opts.PolicyFile)
+	}
+	explicitFailOn := strings.TrimSpace(opts.FailOn) != ""
+	var failOn string
+	switch {
+	case explicitFailOn:
+		failOn, err = ValidateFailOn(opts.FailOn)
+		if err != nil {
+			return Report{}, err
+		}
+	case pol != nil && pol.FailOn != "":
+		failOn = pol.FailOn
+	default:
+		failOn = DefaultFailOn
 	}
 	tools, err := ParseTools(opts.Tools)
 	if err != nil {
@@ -392,6 +446,19 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		report.ChangedOnly = info
 		progress("[scan] changed-only since %s: %d file(s), %d finding(s) outside changed files dropped", sinceUsed, len(changed), dropped)
 	}
+	scanNow := opts.Now()
+	if pol != nil {
+		pi := applyPolicy(report.Findings, *pol, scanNow)
+		pi.File = policyDisplay
+		pi.Version = pol.Version
+		pi.Rules = len(pol.Rules)
+		pi.PathRules = len(pol.Paths)
+		report.Policy = pi
+		progress("[scan] policy %s: %d suppressed, %d overridden, %d expired rule(s)", policyDisplay, pi.Suppressed, pi.Overridden, len(pi.Expired))
+		for _, warning := range pi.Warnings {
+			progress("[scan] policy warning: %s", warning)
+		}
+	}
 	if baselineSet != nil {
 		report.Baseline = applyBaseline(report.Findings, baselineSet, baselineCount, fullFindings)
 		// applyBaseline sets Status; existing/new markers survive filtering.
@@ -406,11 +473,66 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		report.Tools[i].Findings = perTool[report.Tools[i].Name]
 	}
 
-	summarize(&report)
+	summarize(&report, pol, explicitFailOn)
 	return report, nil
 }
 
-func summarize(report *Report) {
+// displayPolicyPath returns the policy path as shown in reports: relative to
+// the scan root with forward slashes when it lives inside the root, otherwise
+// the absolute path.
+func displayPolicyPath(root, given string) string {
+	abs, err := filepath.Abs(given)
+	if err != nil {
+		return filepath.ToSlash(given)
+	}
+	if real, rerr := filepath.EvalSymlinks(abs); rerr == nil {
+		abs = real
+	}
+	if rel, rerr := filepath.Rel(root, abs); rerr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.ToSlash(abs)
+}
+
+// applyPolicy matches each displayed finding against the policy rules. Allowed
+// findings keep their severity and get Policy.Action "allow"; overridden
+// findings take the rule's severity and record the original one.
+func applyPolicy(findings []Finding, pol policy.Policy, now time.Time) *PolicyInfo {
+	info := &PolicyInfo{Expired: pol.ExpiredRuleIDs(now)}
+	if info.Expired == nil {
+		info.Expired = []string{}
+	}
+	for _, id := range info.Expired {
+		if r, ok := pol.FindRule(id); ok {
+			info.Warnings = append(info.Warnings, fmt.Sprintf("rule %q expired on %s and was ignored", id, r.Expires))
+		}
+	}
+	for i := range findings {
+		f := &findings[i]
+		d := pol.Decide(f.Tool, f.RuleID, f.File, f.Severity, now)
+		if !d.Matched {
+			continue
+		}
+		fp := &FindingPolicy{
+			RuleID:  d.RuleID,
+			Action:  d.Action,
+			Owner:   d.Owner,
+			Reason:  d.Reason,
+			Expires: d.Expires,
+		}
+		if d.Action == "override" {
+			fp.OriginalSeverity = d.OriginalSeverity
+			f.Severity = d.Severity
+			info.Overridden++
+		} else {
+			info.Suppressed++
+		}
+		f.Policy = fp
+	}
+	return info
+}
+
+func summarize(report *Report, pol *policy.Policy, explicitFailOn bool) {
 	s := Summary{FailOn: report.FailOn, MaxSeverity: "none"}
 	for _, tr := range report.Tools {
 		switch tr.Status {
@@ -424,7 +546,8 @@ func summarize(report *Report) {
 			s.ToolsError++
 		}
 	}
-	for _, f := range report.Findings {
+	for i := range report.Findings {
+		f := &report.Findings[i]
 		s.Findings++
 		switch f.Severity {
 		case "critical":
@@ -438,8 +561,25 @@ func summarize(report *Report) {
 		default:
 			s.Info++
 		}
-		if Rank(f.Severity) > Rank(s.MaxSeverity) {
-			s.MaxSeverity = f.Severity
+		allowed := f.Policy != nil && f.Policy.Action == "allow"
+		if allowed {
+			s.Suppressed++
+		} else {
+			if f.Policy != nil && f.Policy.Action == "override" {
+				s.Overridden++
+			}
+			if Rank(f.Severity) > Rank(s.MaxSeverity) {
+				s.MaxSeverity = f.Severity
+			}
+		}
+		threshold := report.FailOn
+		if !explicitFailOn && pol != nil {
+			threshold = pol.Threshold(f.Tool, f.File, report.FailOn)
+		}
+		eligible := !allowed && (report.Baseline == nil || f.Status == "new")
+		f.Fails = eligible && threshold != "none" && Rank(f.Severity) >= Rank(threshold)
+		if f.Fails {
+			s.Failing++
 		}
 	}
 	switch {
@@ -448,9 +588,7 @@ func summarize(report *Report) {
 	case s.ToolsRun == 0 && s.ToolsNoTargets == 0:
 		// Every selected scanner was missing: setup failure rather than clean.
 		s.ExitCode = 1
-	case report.Baseline != nil && report.FailOn != "none" && report.Baseline.New > 0 && Rank(report.Baseline.NewMaxSeverity) >= Rank(report.FailOn):
-		s.ExitCode = 2
-	case report.Baseline == nil && report.FailOn != "none" && s.Findings > 0 && Rank(s.MaxSeverity) >= Rank(report.FailOn):
+	case s.Failing > 0:
 		s.ExitCode = 2
 	default:
 		s.ExitCode = 0

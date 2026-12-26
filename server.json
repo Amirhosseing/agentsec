@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.amirhosseing/agentsec",
+  "title": "AgentSec",
+  "description": "Offline multi-tool security scan and read-only MCP server for AI agents and MCP configs.",
+  "repository": {
+    "url": "https://github.com/Amirhosseing/agentsec",
+    "source": "github"
+  },
+  "version": "0.8.0",
+  "websiteUrl": "https://github.com/Amirhosseing/agentsec#readme",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/amirhosseing/agentsec:0.8.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" },
+        { "type": "positional", "value": "serve" },
+        { "type": "positional", "value": "--stdio" },
+        { "type": "positional", "value": "--read-only" }
+      ]
+    }
+  ]
+}

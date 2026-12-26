@@ -102,6 +102,27 @@ jobs:
             assets/*.zip
             assets/*.cdx.json
             assets/checksums.txt
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign release assets with cosign (keyless)
+        run: |
+          set -euo pipefail
+          cd assets
+          for f in *.tar.gz *.zip *.cdx.json checksums.txt; do
+            cosign sign-blob --yes --bundle "${f}.sigstore.json" "$f"
+          done
+      - name: Verify provenance and signatures before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd assets
+          for f in *.tar.gz *.zip *.cdx.json checksums.txt; do
+            gh attestation verify "$f" --repo Amirhosseing/agentsec
+            cosign verify-blob --bundle "${f}.sigstore.json" \
+              --certificate-identity "https://github.com/Amirhosseing/agentsec/.github/workflows/release.yml@refs/tags/${GITHUB_REF_NAME}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
+          done
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,3 +133,19 @@ jobs:
             --title "AgentSec ${GITHUB_REF_NAME}" \
             --generate-notes \
             --verify-tag
+      - name: Update package manifests
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          python3 scripts/update_packaging.py --version "${GITHUB_REF_NAME#v}" --checksums assets/checksums.txt
+          if git diff --quiet -- Formula/agentsec.rb bucket/agentsec.json packaging/winget/Amirhosseing.Agentsec.yaml; then
+            echo "package manifests already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/agentsec.rb bucket/agentsec.json packaging/winget/Amirhosseing.Agentsec.yaml
+          git commit -m "chore: update package manifests for ${GITHUB_REF_NAME}"
+          git fetch origin main
+          git rebase origin/main
+          git push origin HEAD:main

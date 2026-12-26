@@ -4,11 +4,16 @@
 Usage: python3 scripts/action/test-action.py <bundle-dir>
 
 Exercises the action runner against a real extracted bundle and a mock GitHub
-REST API (no network beyond 127.0.0.1): scan with findings + sticky PR comment
-POST, baseline re-run that fails only on new findings + comment PATCH, a push
-event that skips commenting, and the step outputs / summary files.
+REST API (no network beyond 127.0.0.1):
+  1. scan with findings + sticky PR comment POST (fail-on high)
+  2. explicit baseline file re-run -> only new findings fail, comment PATCH
+  3. push event skips commenting (and artifact downloads)
+  4. pull request with fail-on auto -> downloads the baseline artifact, exit 0
+  5. pull request with fail-on new and no baseline artifact -> falls back to high
+  6. policy file -> suppressed findings, policy summary in comment, annotations
 """
 import http.server
+import io
 import json
 import os
 import shutil
@@ -16,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCAN_JS = os.path.join(ROOT, "scripts", "action", "scan.mjs")
@@ -24,6 +31,8 @@ comments = {}
 requests_log = []
 next_id = [100]
 PR_NUMBER = 7
+artifacts = []
+artifact_zips = {}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -38,9 +47,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_bytes(self, status, body, content_type):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         requests_log.append(("GET", self.path))
-        if self.path.startswith(f"/repos/acme/demo/issues/{PR_NUMBER}/comments"):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/repos/acme/demo":
+            self._send(200, {"default_branch": "main"})
+            return
+        if parsed.path == "/repos/acme/demo/actions/artifacts":
+            query = urllib.parse.parse_qs(parsed.query)
+            name = (query.get("name") or [""])[0]
+            matched = [a for a in artifacts if not name or a.get("name") == name]
+            self._send(200, {"total_count": len(matched), "artifacts": matched})
+            return
+        if parsed.path.startswith("/repos/acme/demo/actions/artifacts/") and parsed.path.endswith("/zip"):
+            art_id = parsed.path.split("/")[-2]
+            data = artifact_zips.get(art_id) or artifact_zips.get(int(art_id) if art_id.isdigit() else art_id)
+            if data is not None:
+                self._send_bytes(200, data, "application/zip")
+                return
+            self._send(404, {"message": "artifact not found"})
+            return
+        if parsed.path == f"/repos/acme/demo/issues/{PR_NUMBER}/comments":
             self._send(200, list(comments.values()))
             return
         self._send(404, {"message": "not found"})
@@ -81,6 +115,14 @@ def fail(message):
     sys.exit(1)
 
 
+def zip_bytes(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: python3 scripts/action/test-action.py <bundle-dir>", file=sys.stderr)
@@ -113,13 +155,17 @@ def main():
                 "GITHUB_EVENT_NAME": event,
                 "GITHUB_EVENT_PATH": event_path,
                 "GITHUB_TOKEN": "test-token-not-real",
+                "DEFAULT_BRANCH": "main",
                 "INPUT_PATH": "repo",
                 "INPUT_BUNDLE_DIR": bundle,
                 "INPUT_SARIF_FILE": "agentsec.sarif",
                 "INPUT_REPORT_FILE": "agentsec-report.json",
+                "INPUT_BASELINE_ARTIFACT": "agentsec-baseline",
+                "INPUT_ANNOTATIONS": "true",
                 "INPUT_VERIFY_ATTESTATION": "false",
                 "INPUT_COMMENT_PR": "true",
             })
+            env.pop("GITHUB_ACTIONS", None)
             env.update(extra)
             proc = subprocess.run(["node", SCAN_JS], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
             outputs = {}
@@ -131,12 +177,16 @@ def main():
             summary = open(sum_file, encoding="utf-8").read() if os.path.exists(sum_file) else ""
             return proc, outputs, summary
 
-        # 1) PR run with findings: exit 2, SARIF + report written, comment POSTed.
+        # 1) PR run with findings: exit 2, SARIF + report written, comment POSTed, annotations emitted.
         proc, outputs, summary = run_action("run1", {"INPUT_FAIL_ON": "high"})
         if proc.returncode != 2:
             fail("run1 exit=%d stdout=%s stderr=%s" % (proc.returncode, proc.stdout[-600:], proc.stderr[-400:]))
-        if outputs.get("exit-code") != "2" or outputs.get("sarif-written") != "true":
+        if outputs.get("exit-code") != "2" or outputs.get("sarif-written") != "true" or outputs.get("report-written") != "true":
             fail("run1 outputs = %s" % outputs)
+        if outputs.get("baseline-used") != "false":
+            fail("run1 baseline-used = %s" % outputs)
+        if "::error " not in proc.stderr:
+            fail("run1 emitted no annotations on stderr: %s" % proc.stderr[-400:])
         if not outputs.get("comment-url", "").startswith("https://github.example/"):
             fail("run1 comment-url missing: %s" % outputs)
         if not os.path.isfile(os.path.join(work, "agentsec.sarif")) or not os.path.isfile(os.path.join(work, "agentsec-report.json")):
@@ -151,14 +201,14 @@ def main():
                 fail("run1 comment missing %r:\n%s" % (want, body[:800]))
         if "### AgentSec scan" not in summary:
             fail("run1 step summary missing")
-        print("   ok: PR run -> exit 2, SARIF + report written, sticky comment created (%d chars)" % len(body))
+        print("   ok: PR run -> exit 2, SARIF + report written, ::error annotations emitted, sticky comment created (%d chars)" % len(body))
 
-        # 2) Same scan with --baseline from run 1: no new findings -> exit 0, comment PATCHed.
+        # 2) Same scan with an explicit baseline file: no new findings -> exit 0, comment PATCHed.
         requests_log.clear()
         proc, outputs, summary = run_action("run2", {"INPUT_FAIL_ON": "high", "INPUT_BASELINE_FILE": "agentsec-report.json"})
         if proc.returncode != 0:
             fail("run2 exit=%d stdout=%s stderr=%s" % (proc.returncode, proc.stdout[-600:], proc.stderr[-400:]))
-        if outputs.get("exit-code") != "0":
+        if outputs.get("exit-code") != "0" or outputs.get("baseline-used") != "true":
             fail("run2 outputs = %s" % outputs)
         report2 = json.load(open(os.path.join(work, "agentsec-report.json"), encoding="utf-8"))
         baseline = report2.get("baseline") or {}
@@ -169,21 +219,116 @@ def main():
         body = comments[next(iter(comments))]["body"]
         if "Baseline: **0 new**, 32 existing, 0 fixed" not in body or "exit code: 0" not in body or "_(existing)_" not in body:
             fail("run2 updated comment missing baseline info:\n%s" % body[:800])
+        if "Source: file `agentsec-report.json`" not in body:
+            fail("run2 comment missing baseline source:\n%s" % body[:1200])
         methods = [r[0] for r in requests_log]
         if "PATCH" not in methods:
             fail("run2 did not PATCH the comment: %s" % requests_log)
-        print("   ok: baseline re-run -> exit 0 (0 new, 32 existing), existing PR comment updated via PATCH")
+        print("   ok: explicit baseline file -> exit 0 (0 new, 32 existing), existing PR comment updated via PATCH")
 
-        # 3) push event + fail-on none: exit 0, no comment API calls.
+        # 3) push event + fail-on none: exit 0, no comment API calls, no artifact lookups.
         requests_log.clear()
         proc, outputs, _ = run_action("run3", {"INPUT_FAIL_ON": "none"}, event="push")
         if proc.returncode != 0 or outputs.get("exit-code") != "0":
             fail("run3 exit=%d outputs=%s stdout=%s" % (proc.returncode, outputs, proc.stdout[-400:]))
         if requests_log:
-            fail("run3 (push event) should not touch the comments API: %s" % requests_log)
-        print("   ok: push event with fail-on none -> exit 0, no PR comment posted")
+            fail("run3 (push event) should not touch the API: %s" % requests_log)
+        print("   ok: push event with fail-on none -> exit 0, no PR comment or artifact API calls")
 
-        print("\naction-test: PASS (3 scenarios)")
+        # 4) PR with fail-on auto: baseline artifact is downloaded from the default branch -> exit 0.
+        baseline_report = open(os.path.join(work, "agentsec-report.json"), encoding="utf-8").read()
+        artifacts.clear()
+        artifact_zips.clear()
+        artifacts.append({
+            "id": 4242,
+            "name": "agentsec-baseline",
+            "expired": False,
+            "created_at": "2026-12-26T10:00:00Z",
+            "workflow_run": {"head_branch": "main", "head_sha": "abcdef1234567890abcdef1234567890abcdef12"},
+        })
+        artifacts.append({
+            "id": 1111,
+            "name": "agentsec-baseline",
+            "expired": True,
+            "created_at": "2026-12-01T10:00:00Z",
+            "workflow_run": {"head_branch": "main", "head_sha": "1111111111111111111111111111111111111111"},
+        })
+        artifact_zips[4242] = zip_bytes({"agentsec-report.json": baseline_report})
+        requests_log.clear()
+        proc, outputs, summary = run_action("run4", {"INPUT_FAIL_ON": "auto"})
+        if proc.returncode != 0:
+            fail("run4 exit=%d stdout=%s stderr=%s" % (proc.returncode, proc.stdout[-800:], proc.stderr[-400:]))
+        if outputs.get("exit-code") != "0" or outputs.get("baseline-used") != "true":
+            fail("run4 outputs = %s" % outputs)
+        report4 = json.load(open(os.path.join(work, "agentsec-report.json"), encoding="utf-8"))
+        if (report4.get("baseline") or {}).get("new") != 0 or (report4.get("baseline") or {}).get("existing") != 32:
+            fail("run4 baseline = %s" % report4.get("baseline"))
+        body = next(iter(comments.values()))["body"]
+        if "Baseline: **0 new**, 32 existing" not in body or "Source: artifact `agentsec-baseline`" not in body:
+            fail("run4 comment missing artifact baseline info:\n%s" % body[:1200])
+        if "Using baseline artifact \"agentsec-baseline\"" not in proc.stdout:
+            fail("run4 did not log the artifact download: %s" % proc.stdout[-500:])
+        if "exit code: 0" not in summary:
+            fail("run4 summary missing exit code 0")
+        print("   ok: PR fail-on auto -> baseline artifact downloaded, exit 0 (0 new, 32 existing), comment updated")
+
+        # 5) PR with fail-on new and no baseline artifact: falls back to high (all findings new) -> exit 2.
+        artifacts.clear()
+        artifact_zips.clear()
+        requests_log.clear()
+        proc, outputs, _ = run_action("run5", {"INPUT_FAIL_ON": "new"})
+        if proc.returncode != 2:
+            fail("run5 exit=%d stdout=%s stderr=%s" % (proc.returncode, proc.stdout[-800:], proc.stderr[-400:]))
+        if outputs.get("exit-code") != "2" or outputs.get("baseline-used") != "false":
+            fail("run5 outputs = %s" % outputs)
+        report5 = json.load(open(os.path.join(work, "agentsec-report.json"), encoding="utf-8"))
+        if "baseline" in report5:
+            fail("run5 should not have a baseline block")
+        if "no baseline" not in proc.stdout.lower():
+            fail("run5 did not log the missing-baseline notice: %s" % proc.stdout[-500:])
+        print("   ok: PR fail-on new without baseline artifact -> notice + fallback to high (exit 2)")
+
+        # 6) Policy file: findings allowed by active rules are suppressed and omitted from annotations.
+        policy_dir = os.path.join(repo, ".agentsec")
+        os.makedirs(policy_dir, exist_ok=True)
+        with open(os.path.join(policy_dir, "policy.yml"), "w", encoding="utf-8") as fh:
+            fh.write(
+                "version: agentsec.policy/v1\n"
+                "fail_on: high\n"
+                "rules:\n"
+                "  - id: allow-trustgate-demo\n"
+                "    owner: security@example.com\n"
+                "    expires: 2030-01-01\n"
+                "    reason: synthetic demo fixture\n"
+                "    tool: trustgate\n"
+                "  - id: allow-pd-demo\n"
+                "    owner: security@example.com\n"
+                "    expires: 2030-01-01\n"
+                "    tool: preflight-detect\n"
+            )
+        requests_log.clear()
+        proc, outputs, _ = run_action("run6", {"INPUT_FAIL_ON": "high", "INPUT_POLICY_FILE": "repo/.agentsec/policy.yml"})
+        if proc.returncode != 2:
+            fail("run6 exit=%d stdout=%s stderr=%s" % (proc.returncode, proc.stdout[-800:], proc.stderr[-400:]))
+        report6 = json.load(open(os.path.join(work, "agentsec-report.json"), encoding="utf-8"))
+        policy6 = report6.get("policy") or {}
+        if policy6.get("suppressed") != 5 or policy6.get("rules") != 2 or policy6.get("file") != ".agentsec/policy.yml":
+            fail("run6 policy block = %s" % policy6)
+        if (report6.get("summary") or {}).get("suppressed") != 5:
+            fail("run6 summary = %s" % report6.get("summary"))
+        allowed = [f for f in report6.get("findings", []) if (f.get("policy") or {}).get("action") == "allow"]
+        if len(allowed) != 5 or any(f.get("fails") for f in allowed):
+            fail("run6 allowed findings wrong: %s" % [(f.get("tool"), f.get("rule_id"), f.get("fails")) for f in allowed])
+        body = next(iter(comments.values()))["body"]
+        if "Policy `.agentsec/policy.yml`" not in body or "5 suppressed" not in body or "allowed by `allow-trustgate-demo`" not in body:
+            fail("run6 comment missing policy info:\n%s" % body[:1600])
+        if "title=trustgate " in proc.stderr or "title=preflight-detect " in proc.stderr:
+            fail("run6 annotations should omit allowed findings: %s" % proc.stderr[-600:])
+        if "::error " not in proc.stderr:
+            fail("run6 should still annotate failing findings")
+        print("   ok: policy file -> 5 findings allowed, exit 2 from remaining aig findings, policy summary + annotations")
+
+        print("\naction-test: PASS (6 scenarios)")
     finally:
         server.shutdown()
         shutil.rmtree(work, ignore_errors=True)

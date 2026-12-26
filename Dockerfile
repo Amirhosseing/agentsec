@@ -13,7 +13,7 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot
 # apt-get installation is needed in the build stage.
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETARCH=amd64
-ARG VERSION=0.7.0
+ARG VERSION=0.8.0
 ARG COMMIT=unknown
 ARG DATE=
 # Allow an older override GO_IMAGE to fetch the pinned Go toolchain (go.mod
@@ -34,7 +34,7 @@ RUN set -eux; \
     chmod -R a+rX /dist/bundle
 
 FROM ${RUNTIME_IMAGE}
-ARG VERSION=0.7.0
+ARG VERSION=0.8.0
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="AgentSec" \
       org.opencontainers.image.description="One CLI, MCP server and web GUI for the Agent Security Stack" \
@@ -43,7 +43,8 @@ LABEL org.opencontainers.image.title="AgentSec" \
       org.opencontainers.image.documentation="https://github.com/Amirhosseing/agentsec#docker" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.revision="${COMMIT}"
+      org.opencontainers.image.revision="${COMMIT}" \
+      io.modelcontextprotocol.server.name="io.github.amirhosseing/agentsec"
 WORKDIR /workspace
 COPY --from=build --chown=65532:65532 /dist/bundle/ /app/
 COPY --from=build --chown=65532:65532 /out/workspace /workspace

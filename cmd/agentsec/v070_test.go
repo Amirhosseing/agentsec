@@ -215,7 +215,7 @@ func TestInitCLI(t *testing.T) {
 		t.Fatalf("init: code=%d out=%q err=%q", code, out.String(), errBuf.String())
 	}
 	expected := []string{
-		".agentsec/config.json", ".agentsec/tokens.json", ".agentsec/.gitignore",
+		".agentsec/config.json", ".agentsec/tokens.json", ".agentsec/policy.yml", ".agentsec/.gitignore",
 		".agentsec/README.md", ".github/workflows/agentsec.yml",
 	}
 	for _, rel := range expected {
@@ -271,7 +271,7 @@ func TestInitCLI(t *testing.T) {
 		t.Errorf("init config unexpected fields = %+v", cfg)
 	}
 	wf, _ := os.ReadFile(filepath.Join(dir, ".github", "workflows", "agentsec.yml"))
-	for _, want := range []string{"uses: Amirhosseing/agentsec@v" + version.Version, "security-events: write", "pull-requests: write", "attestations: read", "upload-sarif: \"true\"", "comment-pr: \"true\"", "verify-attestation: \"true\"", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"} {
+	for _, want := range []string{"uses: Amirhosseing/agentsec@v" + version.Version, "security-events: write", "pull-requests: write", "attestations: read", "actions: read", "fail-on: auto", "policy-file: .agentsec/policy.yml", "upload-baseline: \"true\"", "upload-sarif: \"true\"", "comment-pr: \"true\"", "verify-attestation: \"true\"", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"} {
 		if !strings.Contains(string(wf), want) {
 			t.Errorf("workflow missing %q:\n%s", want, wf)
 		}
