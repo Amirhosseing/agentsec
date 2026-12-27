@@ -64,7 +64,6 @@ def render_formula(version, sums):
         lines.append(f"{indent}end")
         return "\n".join(lines)
 
-    install_lines = "\n".join(f'    bin.install Dir["*/{t}"].first => "{t}"' for t in TOOLS)
     return f'''class Agentsec < Formula
   desc "{DESCRIPTION}"
   homepage "https://github.com/{REPO}"
@@ -80,7 +79,10 @@ def render_formula(version, sums):
   end
 
   def install
-{install_lines}
+    # Homebrew strips the archive's single top-level directory during staging.
+    %w[agentsec mcpmap aig agentir trustgate preflight-detect agent-preflight preflight agent-catalog].each do |tool|
+      bin.install tool => tool
+    end
   end
 
   test do

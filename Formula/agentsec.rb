@@ -25,15 +25,10 @@ class Agentsec < Formula
   end
 
   def install
-    bin.install Dir["*/agentsec"].first => "agentsec"
-    bin.install Dir["*/mcpmap"].first => "mcpmap"
-    bin.install Dir["*/aig"].first => "aig"
-    bin.install Dir["*/agentir"].first => "agentir"
-    bin.install Dir["*/trustgate"].first => "trustgate"
-    bin.install Dir["*/preflight-detect"].first => "preflight-detect"
-    bin.install Dir["*/agent-preflight"].first => "agent-preflight"
-    bin.install Dir["*/preflight"].first => "preflight"
-    bin.install Dir["*/agent-catalog"].first => "agent-catalog"
+    # Homebrew strips the archive's single top-level directory during staging.
+    %w[agentsec mcpmap aig agentir trustgate preflight-detect agent-preflight preflight agent-catalog].each do |tool|
+      bin.install tool => tool
+    end
   end
 
   test do

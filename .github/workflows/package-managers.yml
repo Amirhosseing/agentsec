@@ -58,7 +58,7 @@ jobs:
           brew install --formula ci/agentsec/agentsec
           agentsec version
           test "$(agentsec version | head -n1)" != ""
-          agentsec doctor --require-all || true
+          agentsec doctor --require-all
       - name: Audit the formula through the local tap
         run: brew audit --formula ci/agentsec/agentsec || true
 
