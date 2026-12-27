@@ -83,6 +83,8 @@ def render_formula(version, sums):
     %w[agentsec mcpmap aig agentir trustgate preflight-detect agent-preflight preflight agent-catalog].each do |tool|
       bin.install tool => tool
     end
+    # Keep self-test fixtures beside bin/: the launcher resolves bin/share/<tool>.
+    bin.install "share"
   end
 
   test do

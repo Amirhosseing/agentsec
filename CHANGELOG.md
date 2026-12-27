@@ -6,7 +6,7 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- Package-manager CI now installs Homebrew through a local tap, uses archive-relative binary paths after Homebrew strips the top-level directory, parses winget YAML without an additional Python dependency, and installs Scoop from an absolute manifest path with its shim directory preserved between steps.
+- Package-manager CI now installs Homebrew through a local tap, uses archive-relative binary paths and installs self-test data beside `bin/` after Homebrew strips the top-level directory, parses winget YAML without an additional Python dependency, and installs Scoop from an absolute manifest path with its shim directory preserved between steps.
 - MCP Registry publication verifies the exact returned server name and version instead of treating any successful search response as proof.
 
 ### Changed
