@@ -150,6 +150,9 @@ func TestDataDirAndDoctorArgs(t *testing.T) {
 		tool, _ := Lookup("aig")
 		got := DataDir(Resolved{Tool: tool, Path: link, Found: true})
 		want := filepath.Join(cellar, "share", "aig")
+		if resolved, err := filepath.EvalSymlinks(want); err == nil {
+			want = resolved
+		}
 		if got != want {
 			t.Errorf("Homebrew Cellar DataDir = %q, want %q", got, want)
 		}
