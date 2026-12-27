@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.amirhosseing/agentsec",
+  "name": "io.github.Amirhosseing/agentsec",
   "title": "AgentSec",
   "description": "Offline multi-tool security scan and read-only MCP server for AI agents and MCP configs.",
   "repository": {

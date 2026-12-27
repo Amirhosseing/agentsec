@@ -36,7 +36,7 @@ docker pull ghcr.io/amirhosseing/agentsec:0.9.0
 docker run --rm ghcr.io/amirhosseing/agentsec:0.9.0 version
 ```
 
-The image is multi-arch (linux/amd64, linux/arm64), distroless and runs as nonroot. See [`web.md`](web.md#docker) for the web GUI/MCP/CLI flags, healthcheck with `--ca`, and `--tokens-file` usage. The image carries the `io.modelcontextprotocol.server.name="io.github.amirhosseing/agentsec"` label used for MCP Registry ownership.
+The image is multi-arch (linux/amd64, linux/arm64), distroless and runs as nonroot. See [`web.md`](web.md#docker) for the web GUI/MCP/CLI flags, healthcheck with `--ca`, and `--tokens-file` usage. The image carries the `io.modelcontextprotocol.server.name="io.github.Amirhosseing/agentsec"` label used for MCP Registry ownership.
 
 ## Go
 
@@ -84,7 +84,7 @@ The composite Action is declared in [`action.yml`](../action.yml) with Marketpla
 
 [`server.json`](../server.json) describes AgentSec for the official [MCP Registry](https://registry.modelcontextprotocol.io) (schema `2025-12-11`):
 
-- name `io.github.amirhosseing/agentsec`
+- name `io.github.Amirhosseing/agentsec`
 - OCI package `ghcr.io/amirhosseing/agentsec:0.9.0`, stdio transport, arguments `mcp serve --stdio --read-only`
 - the image label `io.modelcontextprotocol.server.name` proves package ownership.
 
@@ -94,7 +94,7 @@ Publishing is a manual, authenticated step (the registry has no public anonymous
 mcp-publisher login github          # device/browser flow as @Amirhosseing
 mcp-publisher validate server.json
 mcp-publisher publish server.json
-curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.amirhosseing/agentsec"
+curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec"
 ```
 
 `mcp-publisher` also supports `login github-oidc` inside GitHub Actions (`id-token: write`), which can be added to the release workflow later. **Status:** `server.json` is validated against the registry schema in-repository, but it has not been published to the registry yet (registry search returns no entries for `io.github.Amirhosseing` as of 2026-12-27).

@@ -44,7 +44,7 @@ LABEL org.opencontainers.image.title="AgentSec" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${COMMIT}" \
-      io.modelcontextprotocol.server.name="io.github.amirhosseing/agentsec"
+      io.modelcontextprotocol.server.name="io.github.Amirhosseing/agentsec"
 WORKDIR /workspace
 COPY --from=build --chown=65532:65532 /dist/bundle/ /app/
 COPY --from=build --chown=65532:65532 /out/workspace /workspace
