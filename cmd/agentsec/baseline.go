@@ -39,7 +39,6 @@ or the current directory for the other subcommands).
 Expired baselines are never silently used: status/compare print the expiry, and
 Give a fresh baseline when expired.`
 
-const baselineSubcommands = "create, status, compare, expire, prune, clear"
 
 func cmdBaseline(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	if len(args) == 0 {
