@@ -1,9 +1,9 @@
 name: package managers
 
 # Validates and installs the in-repo Homebrew, Scoop and winget manifests so the
-# tap/bucket keep working on every change. Release archives come from the
-# existing v0.8.0 release; after a new release the manifests are refreshed by
-# the release workflow and validated here.
+# tap/bucket keep working on every change. Release archives come from the release
+# named by each manifest; after a new release the release workflow refreshes the
+# manifests from checksums.txt and this workflow validates them.
 
 on:
   push:
@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           ruby -c Formula/agentsec.rb
           python3 -c 'import json; d=json.load(open("bucket/agentsec.json", encoding="utf-8")); print("scoop version", d["version"], "binaries", len(d["bin"]))'
-          python3 -c 'import yaml, glob; docs=[yaml.safe_load(open(p, encoding="utf-8")) for p in glob.glob("packaging/winget/*.yaml")]; print("winget manifests:", [d["PackageIdentifier"] for d in docs])'
+          ruby -ryaml -e 'docs=Dir["packaging/winget/*.yaml"].map { |p| YAML.safe_load_file(p, permitted_classes: [], aliases: false) }; puts "winget manifests: #{docs.map { |d| d["PackageIdentifier"] }.join(", ")}"'
           python3 -m py_compile scripts/update_packaging.py
           python3 -c 'import json,sys,os; os.environ.setdefault("PYTHONIOENCODING","utf-8"); d=json.load(open("server.json",encoding="utf-8")); print("mcp server:", d["name"], d["version"], d["packages"][0]["identifier"])'
 
@@ -47,15 +47,20 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install AgentSec from the formula
+      - name: Install AgentSec through a local tap
         run: |
           set -euo pipefail
-          brew install --formula ./Formula/agentsec.rb
+          # Homebrew no longer accepts arbitrary formula paths outside taps.
+          # Use a temporary tap rather than disabling that trust boundary.
+          tap_dir="$(brew --repository ci/agentsec)"
+          mkdir -p "$tap_dir/Formula"
+          cp Formula/agentsec.rb "$tap_dir/Formula/agentsec.rb"
+          brew install --formula ci/agentsec/agentsec
           agentsec version
           test "$(agentsec version | head -n1)" != ""
           agentsec doctor --require-all || true
-      - name: Audit the formula
-        run: brew audit --formula ./Formula/agentsec.rb || true
+      - name: Audit the formula through the local tap
+        run: brew audit --formula ci/agentsec/agentsec || true
 
   scoop:
     name: scoop install manifest (windows-latest)
@@ -69,6 +74,10 @@ jobs:
           if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
             Invoke-RestMethod get.scoop.sh | Invoke-Expression
           }
+          $shims = Join-Path $HOME "scoop\shims"
+          if (-not (Test-Path $shims)) { throw "Scoop shim directory is missing: $shims" }
+          Add-Content $env:GITHUB_PATH $shims
+          $env:PATH = "$shims;$env:PATH"
           scoop --version
       - name: Install AgentSec from the manifest
         shell: powershell

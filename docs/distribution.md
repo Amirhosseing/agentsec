@@ -88,7 +88,7 @@ The composite Action is declared in [`action.yml`](../action.yml) with Marketpla
 - OCI package `ghcr.io/amirhosseing/agentsec:0.9.0`, stdio transport, arguments `mcp serve --stdio --read-only`
 - the image label `io.modelcontextprotocol.server.name` proves package ownership.
 
-Publishing is a manual, authenticated step (the registry has no public anonymous publish endpoint):
+Publishing is authenticated with GitHub OIDC in [`publish-mcp.yml`](../.github/workflows/publish-mcp.yml). The workflow validates `server.json`, downloads and verifies a pinned `mcp-publisher` with cosign, publishes it, and asserts that registry search returns the exact name and version. For a manual alternative:
 
 ```sh
 mcp-publisher login github          # device/browser flow as @Amirhosseing
@@ -97,7 +97,7 @@ mcp-publisher publish server.json
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec"
 ```
 
-`mcp-publisher` also supports `login github-oidc` inside GitHub Actions (`id-token: write`), which can be added to the release workflow later. **Status:** `server.json` is validated against the registry schema in-repository, but it has not been published to the registry yet (registry search returns no entries for `io.github.Amirhosseing` as of 2026-12-27).
+**Status:** published as `io.github.Amirhosseing/agentsec` version `0.9.0` on 2026-12-27 in [workflow run 52109416862](https://github.com/Amirhosseing/agentsec/actions/runs/52109416862). Registry search returned exactly that server name; the image's canonical ownership annotation was verified independently on both linux/amd64 and linux/arm64 before publication.
 
 **Glama:** indexes public GitHub MCP repositories automatically; [`glama.json`](../glama.json) claims maintainership for `@Amirhosseing`. **Smithery:** publishing is manual (web or `smithery mcp publish` over a remote Streamable HTTP URL or `.mcpb` bundle; Smithery's hosted proxy was retired in October 2026), so no automated listing is provided here.
 

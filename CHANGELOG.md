@@ -4,6 +4,15 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- Package-manager CI now installs Homebrew through a local tap, parses winget YAML without an additional Python dependency, and preserves Scoop's shim path between steps.
+- MCP Registry publication verifies the exact returned server name and version instead of treating any successful search response as proof.
+
+### Changed
+
+- MCP Registry `io.github.Amirhosseing/agentsec` version 0.9.0 is published; GHCR ownership annotations were verified on linux/amd64 and linux/arm64 before publication.
+
 ### Planned
 
 - Single-binary workspace build (compile tool CLIs into one binary) if the tool repos converge on shared library packages.

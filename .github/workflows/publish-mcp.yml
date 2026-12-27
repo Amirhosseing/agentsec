@@ -76,5 +76,5 @@ jobs:
         run: |
           set -euo pipefail
           sleep 5
-          curl -fsSL "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec" \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin); print("registry servers:", d.get("metadata", {}).get("count"), "| names:", [s["server"].get("name") for s in d.get("servers", [])])'
+          curl --retry 3 --retry-all-errors -fsSL "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec" \
+            | python3 -c 'import json,os,sys; d=json.load(sys.stdin); servers=[s["server"] for s in d.get("servers", [])]; print("registry servers:", d.get("metadata", {}).get("count"), "| names:", [s.get("name") for s in servers]); expected=os.environ["VERSION"].lstrip("v"); assert any(s.get("name")=="io.github.Amirhosseing/agentsec" and s.get("version")==expected for s in servers), "published name/version not returned by registry search"'
