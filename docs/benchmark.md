@@ -27,7 +27,7 @@ A reproducible, honest evidence pack for the Agent Security Stack. No invented n
 
 - AgentSec bundle: **19-check smoke**, **33-check MCP smoke**, **6-scenario Action runner**, **14-check official MCP SDK conformance** — all pass on Ubuntu, Windows and macOS-15-intel.
 - `preflight-detect`: 25 rules, 18 fixtures, 100% rule coverage (`coverage --min-coverage 100`), `mutate --cases 32` = 576 cases with 0 crashes/unstable/errors/regressions.
-- `trustgate`: 10/10 doctor checks, `fork-pr-admin` demo produces TG-003 + TG-010 critical findings; baseline re-run exits 0.
+- `trustgate`: 13/13 doctor checks, `fork-pr-admin` demo produces TG-003 + TG-010 critical findings; baseline re-run exits 0.
 - `agent-identity-graph`: 11/11 queries, demo snapshot 44 nodes / 56 edges, 42 findings (13 critical, 18 high, 11 medium) incl. 20 `AIG-011` unused grants; `aig least-privilege` emits 21 proposals; deterministic `aig diff` with no drift.
 - `agentir`: 14/14 coverage, demo 11 artifacts, 48 events, 6 sessions, 26 findings; merge of two verified cases re-verifies cleanly.
 - `mcpmap`: 10/10 rules, offline plan 2 hosts / 10 candidates / 0 requests; `mcpmap audit verify` catches tampering; `--require-signature` fails before any target traffic.

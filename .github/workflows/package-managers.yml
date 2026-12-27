@@ -82,6 +82,8 @@ jobs:
       - name: Install AgentSec from the manifest
         shell: powershell
         run: |
-          scoop install ./bucket/agentsec.json
+          $manifest = (Resolve-Path "bucket/agentsec.json").Path
+          scoop install $manifest
+          if ($LASTEXITCODE -ne 0) { throw "Scoop installation failed with exit code $LASTEXITCODE" }
           agentsec version
           agentsec tools
