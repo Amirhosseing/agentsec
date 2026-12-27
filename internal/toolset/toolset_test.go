@@ -3,6 +3,7 @@ package toolset
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -128,6 +129,25 @@ func TestDataDirAndDoctorArgs(t *testing.T) {
 			if got[i] != c.want[i] {
 				t.Errorf("DoctorArgs(%s)[%d] = %q, want %q", c.name, i, got[i], c.want[i])
 			}
+		}
+	}
+	// Homebrew links prefix/bin/aig to Cellar/agentsec/<version>/bin/aig but
+	// leaves the share/ directory in the Cellar. Follow the link to find it.
+	if runtime.GOOS != "windows" {
+		cellar := filepath.Join(bundle, "Cellar", "agentsec", "0.9.0", "bin")
+		if err := os.MkdirAll(filepath.Join(cellar, "share", "aig"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		touch(t, filepath.Join(cellar, "aig"))
+		link := filepath.Join(bundle, "bin", "aig-linked")
+		if err := os.Symlink(filepath.Join(cellar, "aig"), link); err != nil {
+			t.Fatal(err)
+		}
+		tool, _ := Lookup("aig")
+		got := DataDir(Resolved{Tool: tool, Path: link, Found: true})
+		want := filepath.Join(cellar, "share", "aig")
+		if got != want {
+			t.Errorf("Homebrew Cellar DataDir = %q, want %q", got, want)
 		}
 	}
 	// A tool without share data still gets default doctor args.

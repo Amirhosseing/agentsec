@@ -167,15 +167,22 @@ func ResolveAll(opts ResolveOptions) []Resolved {
 	return out
 }
 
-// DataDir returns the bundled share/<tool> data directory next to the tool
-// binary when present (rules, fixtures and demo snapshots shipped in bundles).
+// DataDir returns bundled share/<tool> data (rules, fixtures and demo
+// snapshots). Homebrew installs files into its versioned Cellar and links only
+// the executables into its prefix bin/, so also try the real executable path.
 func DataDir(r Resolved) string {
 	if !r.Found || r.Path == "" {
 		return ""
 	}
-	p := filepath.Join(filepath.Dir(r.Path), "share", r.Tool.Name)
-	if info, err := os.Stat(p); err == nil && info.IsDir() {
-		return p
+	paths := []string{r.Path}
+	if real, err := filepath.EvalSymlinks(r.Path); err == nil && real != r.Path {
+		paths = append(paths, real)
+	}
+	for _, path := range paths {
+		p := filepath.Join(filepath.Dir(path), "share", r.Tool.Name)
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			return p
+		}
 	}
 	return ""
 }
