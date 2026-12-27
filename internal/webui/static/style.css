@@ -351,3 +351,8 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
 .diff-summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .diff-list { margin: 6px 0 12px; padding-left: 18px; overflow-wrap: anywhere; }
 .diff-list li { margin: 3px 0; }
+
+/* Baseline management (v0.9.0) */
+.baseline-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.baseline-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.baseline-actions select { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border, #2a2f3a); background: transparent; color: inherit; }

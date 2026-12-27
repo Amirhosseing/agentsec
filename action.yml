@@ -20,9 +20,9 @@ inputs:
     required: false
     default: "."
   version:
-    description: "AgentSec release version whose bundle is downloaded (e.g. 0.8.0). Ignored when bundle-dir is set."
+    description: "AgentSec release version whose bundle is downloaded (e.g. 0.9.0). Ignored when bundle-dir is set."
     required: false
-    default: "0.8.0"
+    default: "0.9.0"
   bundle-dir:
     description: "Path to an already extracted AgentSec bundle directory (skips download; useful for air-gapped or testing setups)."
     required: false
@@ -55,6 +55,18 @@ inputs:
     description: "Name of the workflow artifact that stores the baseline report from pushes to the default branch (requires actions: read and baseline-file: auto or fail-on: auto/new on pull requests)."
     required: false
     default: "agentsec-baseline"
+  baseline-ttl:
+    description: "Optional Go duration (for example 168h) recorded as created_at/expires_at metadata in the baseline report uploaded to the default branch."
+    required: false
+    default: ""
+  changed-only:
+    description: "Only keep findings in files changed in git since changed-since (plus untracked files); the scan root must be inside a git repository."
+    required: false
+    default: "false"
+  changed-since:
+    description: "Git ref or commit used by changed-only (default HEAD; set to origin/main or a merge base for PR-only findings)."
+    required: false
+    default: ""
   upload-baseline:
     description: "Upload the JSON report as the baseline artifact on pushes to the default branch (the upload uses the Actions runtime token; downloading it on pull requests needs actions: read)."
     required: false
@@ -67,6 +79,18 @@ inputs:
     description: "SARIF category passed to github/codeql-action/upload-sarif. Use a distinct value per job when running the action in a matrix so results do not collide."
     required: false
     default: "agentsec"
+  merge-sarif:
+    description: "Merge the SARIF from this job with any SARIF files found under extra-sarif-dir (downloaded from parallel jobs) and upload the merged report instead of the individual one."
+    required: false
+    default: "false"
+  merged-sarif-file:
+    description: "Path for the merged SARIF report when merge-sarif is true."
+    required: false
+    default: "agentsec-merged.sarif"
+  extra-sarif-dir:
+    description: "Directory containing additional SARIF files from parallel jobs (for example downloaded artifacts)."
+    required: false
+    default: ""
   verify-attestation:
     description: "Verify the downloaded release archive with 'gh attestation verify' before running it (ignored when bundle-dir is set)."
     required: false
@@ -118,6 +142,9 @@ runs:
         INPUT_REPORT_FILE: ${{ inputs.report-file }}
         INPUT_BASELINE_FILE: ${{ inputs.baseline-file }}
         INPUT_BASELINE_ARTIFACT: ${{ inputs.baseline-artifact }}
+        INPUT_BASELINE_TTL: ${{ inputs.baseline-ttl }}
+        INPUT_CHANGED_ONLY: ${{ inputs.changed-only }}
+        INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_POLICY_FILE: ${{ inputs.policy-file }}
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
         INPUT_VERIFY_ATTESTATION: ${{ inputs.verify-attestation }}
@@ -136,6 +163,18 @@ runs:
         overwrite: true
         retention-days: 30
 
+    - name: Merge SARIF reports from parallel jobs (optional)
+      if: ${{ always() && inputs.merge-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 "$GITHUB_ACTION_PATH/scripts/action/merge_sarif.py"           --output "${{ inputs.merged-sarif-file }}"           --reports "${{ inputs.sarif-file }}"           --extra-dir "${{ inputs.extra-sarif-dir }}"
+    - name: Upload merged SARIF to GitHub code scanning
+      if: ${{ always() && inputs.merge-sarif == 'true' && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
+      uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+      with:
+        sarif_file: ${{ inputs.merged-sarif-file }}
+        category: ${{ inputs.sarif-category }}
     - name: Upload SARIF to GitHub code scanning
       if: ${{ always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
       uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3

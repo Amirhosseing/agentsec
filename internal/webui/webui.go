@@ -333,6 +333,14 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, au
 		handlePolicyWaiverCreate(w, r, srv, auth)
 	case strings.HasPrefix(p, "/api/policy/waivers/"):
 		handlePolicyWaiverDelete(w, r, srv, auth, strings.TrimPrefix(p, "/api/policy/waivers/"))
+	case p == "/api/baseline":
+		handleBaselineGet(w, r, srv, auth, jobs)
+	case p == "/api/baseline/expire":
+		handleBaselineExpire(w, r, srv, auth)
+	case p == "/api/baseline/prune":
+		handleBaselinePrune(w, r, srv, auth)
+	case p == "/api/baseline/diff":
+		handleBaselineDiff(w, r, srv, auth, jobs)
 	case p == "/api/jobs":
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
 			w.Header().Set("Allow", "GET, POST")

@@ -39,7 +39,7 @@ Need one command for the whole stack? **`agentsec scan`** runs every applicable 
 Download the archive for your OS/arch from [Releases](https://github.com/Amirhosseing/agentsec/releases), extract it, and put the directory on `PATH`. The archive contains `agentsec` plus every tool binary next to it:
 
 ```text
-agentsec_0.8.0_linux_amd64/
+agentsec_0.9.0_linux_amd64/
   agentsec
   mcpmap
   aig
@@ -109,10 +109,10 @@ Every command below was run through the **`v0.2.0` Windows amd64 bundle** (built
 
 ```sh
 # Linux / macOS / Git Bash — pass the extracted bundle directory
-bash examples/quickstart.sh ./agentsec_0.8.0_linux_amd64
+bash examples/quickstart.sh ./agentsec_0.9.0_linux_amd64
 
 # Windows PowerShell
-.\examples\quickstart.ps1 -BundleDir .\agentsec_0.8.0_windows_amd64
+.\examples\quickstart.ps1 -BundleDir .\agentsec_0.9.0_windows_amd64
 ```
 
 The same flow is asserted end-to-end by [`scripts/smoke-test.sh`](scripts/smoke-test.sh) — 19 checks covering all eight tools, all four recipes, the unified `agentsec scan` (JSON + SARIF + baseline + policy + annotations), `agentsec verify`, expected non-zero exit codes and CLI errors — and runs in CI on Linux, Windows and macOS against the freshly assembled bundle. The MCP server is covered separately by the 33-check `scripts/mcp-smoke-test.py` and the official Python MCP SDK conformance test (`scripts/mcp-sdk-test.py`, 14 checks).
@@ -271,6 +271,11 @@ The **Windows PowerShell** run (`examples\quickstart.ps1 -BundleDir <bundle>`) c
 | `agentsec scan [path] [--format text|json|sarif] [--output FILE] [--sarif-output FILE] [--fail-on SEV] [--policy FILE] [--baseline FILE] [--changed-only [--since REF]] [--annotations|--no-annotations] [--tools A,B] [--repo OWNER/REPO] [--trustgate-context FILE] [--timeout DUR]` | Run the unified offline assessment and emit one merged report or SARIF 2.1.0 (exit 2 when findings reach the effective fail-on threshold; `--policy` adds per-path thresholds, allow/override rules and annotations) |
 | `agentsec mcp serve [--http ADDR] [--workspace DIR] [--read-only] [--tools NAMES] [--token-file FILE] [--tokens-file FILE] [--tls-cert FILE] [--tls-key FILE] [--audit-log FILE] [--rate-limit N]` | Serve thirteen allowlisted tools as an MCP server over stdio (default) or Streamable HTTP |
 | `agentsec web [--listen ADDR] [--workspace DIR] [--read-only] [--tools NAMES] [--token-file FILE] [--tokens-file FILE] [--tls-cert FILE] [--tls-key FILE] [--audit-log FILE] [--rate-limit N]` | Serve the offline browser GUI and JSON API (default `http://127.0.0.1:8080/`) |
+| `agentsec baseline create [path] [--output FILE] [--ttl DUR]` | Run a scan and write the baseline (expiry metadata) |
+| `agentsec baseline status [FILE] [--json]` | Inspect the baseline (existence, counts, expiry) |
+| `agentsec baseline compare [path] [--baseline FILE] [--json]` | Fresh scan vs stored baseline (`agentsec.report.diff/v1`) |
+| `agentsec baseline expire [FILE] [--ttl DUR|--clear]` | Set/clear baseline expiry |
+| `agentsec baseline prune|clear [FILE]` | Remove findings from the baseline |
 | `agentsec web healthcheck [--url URL]` | Probe a running GUI's `/healthz` endpoint (used by the Docker `HEALTHCHECK`) |
 | `agentsec tui [--workspace DIR] [--bin-dir DIR]` | Interactive line-oriented terminal dashboard: tools, doctor, scan and the active policy |
 | `agentsec completion <bash|zsh|fish|powershell>` | Print a shell completion script for commands and scan flags |
@@ -364,7 +369,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Amirhosseing/agentsec@v0.8.0
+      - uses: Amirhosseing/agentsec@v0.9.0
         with:
           fail-on: auto                    # PRs: new findings only (>= high); pushes: high
           policy-file: .agentsec/policy.yml
@@ -374,7 +379,7 @@ jobs:
           verify-attestation: "true"
 ```
 
-Inputs: `path` (default `.`), `version` (default `0.8.0`), `bundle-dir` (use a local extracted bundle instead of downloading), `fail-on` (default `auto`: on pull requests fail only on new findings at/above `high` when a baseline artifact exists, otherwise `high`; `new`; or an explicit `critical`/`high`/`medium`/`low`/`info`/`none` floor), `tools`, `policy-file` (path to an `agentsec.policy/v1` file), `sarif-file` (default `agentsec.sarif`), `report-file` (default `agentsec-report.json`), `baseline-file` (previous `agentsec.report/v1` path or `auto` to download the baseline artifact), `baseline-artifact` (default `agentsec-baseline`), `upload-baseline` (default `true`: pushes to the default branch store the report as a workflow artifact), `annotations` (default `true`), `upload-sarif` (default `true`), `verify-attestation` (default `true`; ignored with `bundle-dir`), `comment-pr` (default `true`), `sarif-category` (default `agentsec`, use a distinct value per job in a matrix) and `fail-on-scan-error` (default `true`). Outputs: `exit-code`, `sarif-file`, `report-file`, `comment-url` and `baseline-used`. The SARIF upload, baseline upload, sticky comment and annotations run even when the scan step fails on findings, and the job then fails with the scan's exit code message. `verify-attestation` requires the GitHub CLI (`gh`) on the runner (provided on GitHub-hosted runners) and the `attestations: read` permission so the action-provided `GITHUB_TOKEN` can query attestations; `comment-pr` uses the same token with `pull-requests: write`, and baseline artifact download needs `actions: read`. Pass `bundle-dir` or set `verify-attestation: "false"` to skip the provenance check. Baselines, annotations, matrix jobs and code-scanning triage guidance: [docs/code-scanning.md](docs/code-scanning.md). The Action is Marketplace-ready (`action.yml` metadata); publishing the Marketplace listing is a manual step in the GitHub release UI ([docs/distribution.md](docs/distribution.md)).
+Inputs: `path` (default `.`), `version` (default `0.9.0`), `bundle-dir` (use a local extracted bundle instead of downloading), `fail-on` (default `auto`: on pull requests fail only on new findings at/above `high` when a baseline artifact exists, otherwise `high`; `new`; or an explicit `critical`/`high`/`medium`/`low`/`info`/`none` floor), `tools`, `policy-file` (path to an `agentsec.policy/v1` file), `sarif-file` (default `agentsec.sarif`), `report-file` (default `agentsec-report.json`), `baseline-file` (previous `agentsec.report/v1` path or `auto` to download the baseline artifact), `baseline-artifact` (default `agentsec-baseline`), `baseline-ttl` (optional baseline expiry duration, for example `168h`), `changed-only` / `changed-since` (restrict findings to changed files), `merge-sarif` / `merged-sarif-file` / `extra-sarif-dir` (merge SARIF from parallel jobs), `upload-baseline` (default `true`: pushes to the default branch store the report as a workflow artifact), `annotations` (default `true`), `upload-sarif` (default `true`), `verify-attestation` (default `true`; ignored with `bundle-dir`), `comment-pr` (default `true`), `sarif-category` (default `agentsec`, use a distinct value per job in a matrix) and `fail-on-scan-error` (default `true`). Outputs: `exit-code`, `sarif-file`, `report-file`, `comment-url` and `baseline-used`. The SARIF upload, baseline upload, sticky comment and annotations run even when the scan step fails on findings, and the job then fails with the scan's exit code message. `verify-attestation` requires the GitHub CLI (`gh`) on the runner (provided on GitHub-hosted runners) and the `attestations: read` permission so the action-provided `GITHUB_TOKEN` can query attestations; `comment-pr` uses the same token with `pull-requests: write`, and baseline artifact download needs `actions: read`. Pass `bundle-dir` or set `verify-attestation: "false"` to skip the provenance check. Baselines, annotations, matrix jobs and code-scanning triage guidance: [docs/code-scanning.md](docs/code-scanning.md). The Action is Marketplace-ready (`action.yml` metadata); publishing the Marketplace listing is a manual step in the GitHub release UI ([docs/distribution.md](docs/distribution.md)).
 
 ### `agentsec verify`, `agentsec init` and `--config`
 
@@ -387,7 +392,7 @@ agentsec mcp serve --config .agentsec/config.json --http 127.0.0.1:8765
 ```
 
 - **`agentsec verify [bundle-dir]`** reads the bundle's `sbom.cdx.json` (CycloneDX) and checks the agentsec launcher plus all eight tool binaries against their recorded SHA-256 hashes and sizes without executing them. It fails closed on missing/tampered files, invalid SBOM entries or unsafe `agentsec:bundle-binary` paths (`../`), and exits 1 on any mismatch.
-- **`agentsec init [dir] [--force]`** scaffolds a repository without overwriting existing files (unless `--force`): `.agentsec/config.json` (shared server config), `.agentsec/tokens.json` (random operator + `ci-viewer` tokens, mode 0600, tokens never printed), `.agentsec/policy.yml` (valid `agentsec.policy/v1` starter with commented examples), `.agentsec/.gitignore` (ignores tokens/audit log), `.agentsec/README.md` and `.github/workflows/agentsec.yml` using the pinned Action with `fail-on: auto`, `policy-file`, baseline artifact upload, SARIF upload, sticky PR comments and attestation verification (`actions: read` + `attestations: read` permissions included).
+- **`agentsec init [dir] [--force]`** scaffolds a repository without overwriting existing files (unless `--force`): `.agentsec/config.json` (shared server config), `.agentsec/tokens.json` (random operator + `ci-viewer` tokens, mode 0600, tokens never printed), `.agentsec/policy.yml` (valid `agentsec.policy/v1` starter with commented examples), `.agentsec/.gitignore` (ignores tokens/audit log), `.agentsec/README.md` and `.github/workflows/agentsec.yml` using the pinned Action with `fail-on: auto`, `policy-file`, baseline artifact upload, SARIF upload, sticky PR comments and attestation verification (`actions: read` + `attestations: read` permissions included). `agentsec baseline` manages that baseline report (create/status/compare/expire/prune/clear) locally, and the web GUI triage panel can set/clear its expiry and diff it against a finished scan job.
 - **`--config FILE`** on `agentsec web` and `agentsec mcp serve` loads a JSON config file (`workspace`, `listen`, `http`, `read_only`, `tools`, `token_file`, `tokens_file`, `tls_cert`, `tls_key`, `timeout`, `bin_dir`, `audit_log`, `rate_limit`). Unknown keys are rejected, `token_file` and `tokens_file` are mutually exclusive, TLS needs both files, and command-line flags always override config values.
 
 ### `agentsec mcp serve`
@@ -499,7 +504,7 @@ docker run --rm -d --name agentsec \
   -v "$PWD/workspace:/workspace" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/amirhosseing/agentsec:0.8.0
+  ghcr.io/amirhosseing/agentsec:0.9.0
 ```
 
 Or with the included [`compose.yaml`](compose.yaml):
@@ -511,7 +516,7 @@ docker compose up --build -d
 # open http://127.0.0.1:8080/ and paste the token from .env
 ```
 
-Because the container listens on `0.0.0.0`, a token is mandatory and the server refuses to start without `AGENTSEC_WEB_TOKEN` (or `--token-file`). The same image also runs the MCP HTTP transport (`docker run ... ghcr.io/amirhosseing/agentsec:0.8.0 mcp serve --http 0.0.0.0:8765 --workspace /workspace`) and the CLI (`docker run --rm ghcr.io/amirhosseing/agentsec:0.8.0 doctor --require-all`). The `docker` workflow builds the image and smoke-tests the container API on every push/PR, and on `v*` tags publishes multi-arch images to GHCR with SBOM and build provenance.
+Because the container listens on `0.0.0.0`, a token is mandatory and the server refuses to start without `AGENTSEC_WEB_TOKEN` (or `--token-file`). The same image also runs the MCP HTTP transport (`docker run ... ghcr.io/amirhosseing/agentsec:0.9.0 mcp serve --http 0.0.0.0:8765 --workspace /workspace`) and the CLI (`docker run --rm ghcr.io/amirhosseing/agentsec:0.9.0 doctor --require-all`). The `docker` workflow builds the image and smoke-tests the container API on every push/PR, and on `v*` tags publishes multi-arch images to GHCR with SBOM and build provenance.
 
 Full flag reference, API examples, security model, bind-mount ownership notes and limits: [`docs/web.md`](docs/web.md).
 
@@ -608,7 +613,7 @@ compose.yaml            # hardened Compose example (read-only rootfs, dropped ca
 # build the launcher and assemble a bundle for linux/amd64 from pinned, checksum-verified releases
 bash scripts/build-release.sh                 # -> dist/bundle/agentsec (+ README, LICENSE, docs/, examples/, integrations/)
 bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir dist/bundle
-python3 scripts/make-sbom.py --bundle dist/bundle --version 0.8.0 --platform linux/amd64
+python3 scripts/make-sbom.py --bundle dist/bundle --version 0.9.0 --platform linux/amd64
 dist/bundle/agentsec doctor --require-all
 bash scripts/smoke-test.sh dist/bundle        # 19-check offline end-to-end test (incl. scan, baseline, policy, verify, pipeline)
 python3 scripts/mcp-smoke-test.py dist/bundle # 33-check MCP stdio + HTTP test

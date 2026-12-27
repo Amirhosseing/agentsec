@@ -27,6 +27,7 @@ Usage:
   agentsec scan [path] [flags]       Run every applicable offline scanner and merge findings (text/JSON/SARIF)
   agentsec verify [bundle-dir]       Verify bundle files against sbom.cdx.json (offline SHA-256 + size)
   agentsec init [dir] [--force]      Scaffold .agentsec config, tokens, policy and a GitHub workflow
+  agentsec baseline <subcmd>         Create, inspect, compare, expire, prune or clear the scan baseline
   agentsec mcp serve [flags]         Serve the stack as an MCP server (stdio or Streamable HTTP)
   agentsec web [flags]               Serve the browser GUI and JSON API (default http://127.0.0.1:8080/)
   agentsec tui [--workspace DIR]     Interactive terminal dashboard (tools, doctor, scan, policy)
@@ -120,6 +121,8 @@ func runWith(args []string, env cliEnv) int {
 		return cmdVerify(env, rest)
 	case "init":
 		return cmdInit(env, rest)
+	case "baseline":
+		return cmdBaseline(env, opts, rest)
 	case "mcp":
 		return cmdMCP(env, opts, rest)
 	case "web":

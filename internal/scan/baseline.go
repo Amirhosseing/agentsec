@@ -59,6 +59,12 @@ type ChangedOnlyInfo struct {
 	DroppedFindings int      `json:"dropped_findings,omitempty"`
 }
 
+// BaselineReportMeta is optional provenance recorded in a baseline report.
+type BaselineReportMeta struct {
+	CreatedAt string `json:"created_at,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+}
+
 // LoadBaseline reads a previous agentsec.report/v1 JSON report and returns the
 // set of finding fingerprints it contains plus its finding count. Reports
 // written before fingerprints existed are supported: missing fingerprints are

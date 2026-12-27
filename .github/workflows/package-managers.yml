@@ -1,0 +1,78 @@
+name: package managers
+
+# Validates and installs the in-repo Homebrew, Scoop and winget manifests so the
+# tap/bucket keep working on every change. Release archives come from the
+# existing v0.8.0 release; after a new release the manifests are refreshed by
+# the release workflow and validated here.
+
+on:
+  push:
+    branches: [main]
+    paths: ["Formula/**", "bucket/**", "packaging/**", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
+  pull_request:
+    paths: ["Formula/**", "bucket/**", "packaging/**", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
+  schedule:
+    - cron: "19 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-managers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: validate manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Check manifests parse
+        run: |
+          set -euo pipefail
+          ruby -c Formula/agentsec.rb
+          python3 -c 'import json; d=json.load(open("bucket/agentsec.json", encoding="utf-8")); print("scoop version", d["version"], "binaries", len(d["bin"]))'
+          python3 -c 'import yaml, glob; docs=[yaml.safe_load(open(p, encoding="utf-8")) for p in glob.glob("packaging/winget/*.yaml")]; print("winget manifests:", [d["PackageIdentifier"] for d in docs])'
+          python3 -m py_compile scripts/update_packaging.py
+          python3 -c 'import json,sys,os; os.environ.setdefault("PYTHONIOENCODING","utf-8"); d=json.load(open("server.json",encoding="utf-8")); print("mcp server:", d["name"], d["version"], d["packages"][0]["identifier"])'
+
+  brew:
+    name: brew install formula (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install AgentSec from the formula
+        run: |
+          set -euo pipefail
+          brew install --formula ./Formula/agentsec.rb
+          agentsec version
+          test "$(agentsec version | head -n1)" != ""
+          agentsec doctor --require-all || true
+      - name: Audit the formula
+        run: brew audit --formula ./Formula/agentsec.rb || true
+
+  scoop:
+    name: scoop install manifest (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Scoop if missing
+        shell: powershell
+        run: |
+          if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+            Invoke-RestMethod get.scoop.sh | Invoke-Expression
+          }
+          scoop --version
+      - name: Install AgentSec from the manifest
+        shell: powershell
+        run: |
+          scoop install ./bucket/agentsec.json
+          agentsec version
+          agentsec tools

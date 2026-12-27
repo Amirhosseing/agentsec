@@ -82,6 +82,9 @@ type Options struct {
 	// report. Findings present in it are marked "existing" and only new
 	// findings can make the scan exit 2.
 	BaselineFile string
+	// BaselineTTL optionally expires the baseline report at generation time
+	// (Go duration such as 168h). Empty means no expiry.
+	BaselineTTL time.Duration
 	// ChangedOnly restricts findings to files changed since Since (plus
 	// untracked files) when the scan root is inside a git repository. Findings
 	// without a file path are always kept.
@@ -167,17 +170,18 @@ type Summary struct {
 
 // Report is the agentsec.report/v1 document.
 type Report struct {
-	Schema      string           `json:"schema"`
-	Version     string           `json:"version"`
-	GeneratedAt string           `json:"generated_at"`
-	Root        string           `json:"root"`
-	FailOn      string           `json:"fail_on"`
-	Summary     Summary          `json:"summary"`
-	Baseline    *BaselineDiff    `json:"baseline,omitempty"`
-	ChangedOnly *ChangedOnlyInfo `json:"changed_only,omitempty"`
-	Policy      *PolicyInfo      `json:"policy,omitempty"`
-	Tools       []ToolResult     `json:"tools"`
-	Findings    []Finding        `json:"findings"`
+	Schema       string              `json:"schema"`
+	Version      string              `json:"version"`
+	GeneratedAt  string              `json:"generated_at"`
+	Root         string              `json:"root"`
+	FailOn       string              `json:"fail_on"`
+	Summary      Summary             `json:"summary"`
+	Baseline     *BaselineDiff       `json:"baseline,omitempty"`
+	ChangedOnly  *ChangedOnlyInfo    `json:"changed_only,omitempty"`
+	Policy       *PolicyInfo         `json:"policy,omitempty"`
+	BaselineMeta *BaselineReportMeta `json:"baseline_meta,omitempty"`
+	Tools        []ToolResult        `json:"tools"`
+	Findings     []Finding           `json:"findings"`
 }
 
 var (
@@ -388,6 +392,12 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		FailOn:      failOn,
 		Tools:       make([]ToolResult, 0, len(tools)),
 		Findings:    make([]Finding, 0),
+	}
+	if opts.BaselineTTL > 0 {
+		report.BaselineMeta = &BaselineReportMeta{
+			CreatedAt: opts.Now().UTC().Format(time.RFC3339),
+			ExpiresAt: opts.Now().UTC().Add(opts.BaselineTTL).Format(time.RFC3339),
+		}
 	}
 
 	for _, toolName := range tools {

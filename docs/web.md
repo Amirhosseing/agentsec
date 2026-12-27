@@ -168,12 +168,12 @@ docker run --rm -d --name agentsec \
   -v "$PWD/workspace:/workspace" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/amirhosseing/agentsec:0.8.0
+  ghcr.io/amirhosseing/agentsec:0.9.0
 docker logs agentsec      # shows the listen line, never the token
 ```
 
 - Put the files you want to inspect in `./workspace`; the container workspace is `/workspace`, and every path in the GUI/API is relative to it.
-- The image listens on `0.0.0.0:8080` inside the container, so a token (or `--tokens-file`) is mandatory; the server refuses to start without it. Override the command to use a secret file: `docker run ... ghcr.io/amirhosseing/agentsec:0.8.0 web --listen 0.0.0.0:8080 --workspace /workspace --token-file /run/secrets/agentsec-web-token`.
+- The image listens on `0.0.0.0:8080` inside the container, so a token (or `--tokens-file`) is mandatory; the server refuses to start without it. Override the command to use a secret file: `docker run ... ghcr.io/amirhosseing/agentsec:0.9.0 web --listen 0.0.0.0:8080 --workspace /workspace --token-file /run/secrets/agentsec-web-token`.
 - **TLS and role tokens in a container:** mount a certificate/key pair and a tokens file read-only (files must be readable by UID `65532`) and override the listen address:
   ```sh
   docker run --rm -d --name agentsec \
@@ -181,13 +181,13 @@ docker logs agentsec      # shows the listen line, never the token
     --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
     --cap-drop ALL --security-opt no-new-privileges:true \
     -v "$PWD/workspace:/workspace:ro" -v "$PWD/certs:/certs:ro" \
-    ghcr.io/amirhosseing/agentsec:0.8.0 \
+    ghcr.io/amirhosseing/agentsec:0.9.0 \
     web --listen 0.0.0.0:8443 --workspace /workspace \
       --tls-cert /certs/cert.pem --tls-key /certs/key.pem --tokens-file /certs/tokens.json
   ```
 - **Read-only host mounts:** the container runs as UID/GID `65532`. Read-only scans, previews, browsing and `/metrics` work with a read-only bind mount or read-only rootfs; `agentsec_run_catalog`, `agentsec_run_incident` and GUI uploads need write access to `/workspace` (and the host mount). On Linux, either `chown -R 65532:65532 ./workspace` or use a named volume (Docker copies the `/workspace` ownership from the image into a new named volume).
-- **MCP in the same image:** `docker run ... ghcr.io/amirhosseing/agentsec:0.8.0 mcp serve --http 0.0.0.0:8765 --workspace /workspace --token-file /run/secrets/agentsec-mcp-token` (expose `8765` instead). MCP tokens use `AGENTSEC_MCP_TOKEN` or `--token`/`--token-file`/`--tokens-file`; `--tls-cert`/`--tls-key` work for MCP HTTP too.
-- **CLI in the same image:** `docker run --rm -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.8.0 version`, `... scan /workspace --format sarif`, or `... doctor --require-all`.
+- **MCP in the same image:** `docker run ... ghcr.io/amirhosseing/agentsec:0.9.0 mcp serve --http 0.0.0.0:8765 --workspace /workspace --token-file /run/secrets/agentsec-mcp-token` (expose `8765` instead). MCP tokens use `AGENTSEC_MCP_TOKEN` or `--token`/`--token-file`/`--tokens-file`; `--tls-cert`/`--tls-key` work for MCP HTTP too.
+- **CLI in the same image:** `docker run --rm -v "$PWD/workspace:/workspace" ghcr.io/amirhosseing/agentsec:0.9.0 version`, `... scan /workspace --format sarif`, or `... doctor --require-all`.
 - **Audit log in a container:** keep the root filesystem read-only and mount a dedicated directory for the log, for example `-v "$PWD/audit:/audit" --audit-log /audit/agentsec.jsonl` (the file is created as UID `65532`). With a root-owned host directory, pre-create the file and `chown 65532`.
 
 ### Compose
@@ -207,7 +207,7 @@ Set `AGENTSEC_WORKSPACE=/path/to/files` to mount a different host directory. To 
 
 ```sh
 docker build -t agentsec:local .
-docker build --build-arg VERSION=0.8.0 --build-arg COMMIT="$(git rev-parse --short HEAD)" -t agentsec:local .
+docker build --build-arg VERSION=0.9.0 --build-arg COMMIT="$(git rev-parse --short HEAD)" -t agentsec:local .
 ```
 
 Base images can be overridden for mirrors or air-gapped registries with `--build-arg GO_IMAGE=... --build-arg RUNTIME_IMAGE=...`.
@@ -219,7 +219,7 @@ Base images can be overridden for mirrors or air-gapped registries with `--build
 1. HTTP, read-only rootfs, tmpfs `/tmp`: token required (`401` without it), `/healthz`, `/api/tools` (13 tools, operator role), `agentsec_tools` (8/8), `agentsec_validate_preflight` on a synthetic clean config, workspace listing, an SSE job stream, jobs list/snapshot, file preview, `/metrics` counters, a headless Chrome DOM render of the GUI (stack health 8/8, action forms incl. `agentsec_scan`, auth overlay hidden), and the image's own `agentsec web healthcheck`.
 2. TLS + role tokens: generated certificate mounted read-only with a `viewer`/`operator` tokens file; plain HTTP against the TLS port fails, viewer sees 11 read-only tools and gets `403` on upload, operator sees 13 tools, and `healthcheck --ca` succeeds over HTTPS.
 
-On `v*` tags it publishes multi-arch images to `ghcr.io/amirhosseing/agentsec` with `0.8.0`, `0.7`, `latest` tags, SBOM and build provenance (`provenance: mode=max`).
+On `v*` tags it publishes multi-arch images to `ghcr.io/amirhosseing/agentsec` with `0.9.0`, `0.7`, `latest` tags, SBOM and build provenance (`provenance: mode=max`).
 
 ## Limits
 

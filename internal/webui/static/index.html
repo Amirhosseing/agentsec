@@ -152,6 +152,16 @@
               <span id="waiver-status" class="muted" role="status"></span>
             </div>
           </form>
+          <div class="baseline-controls">
+            <span class="pill" id="baseline-status">baseline: loading?</span>
+            <span class="baseline-actions">
+              <select id="baseline-ttl"><option value="168h">expire in 7 days</option><option value="24h">expire in 1 day</option><option value="720h">expire in 30 days</option></select>
+              <button id="baseline-expire" class="btn small" type="button">Set expiry</button>
+              <button id="baseline-clear-expiry" class="btn small ghost" type="button">Clear expiry</button>
+              <button id="baseline-clear" class="btn small ghost" type="button">Clear findings</button>
+              <button id="baseline-refresh" class="btn small ghost" type="button">Refresh</button>
+            </span>
+          </div>
           <div class="diff-controls">
             <label>Older scan job <select id="diff-base"><option value="">(select a scan job)</option></select></label>
             <label>Newer scan job <select id="diff-head"><option value="">(select a scan job)</option></select></label>

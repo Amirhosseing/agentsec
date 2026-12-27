@@ -24,6 +24,9 @@ const sarifRel = (env.INPUT_SARIF_FILE || "agentsec.sarif").trim();
 const reportRel = (env.INPUT_REPORT_FILE || "agentsec-report.json").trim();
 const baselineRel = (env.INPUT_BASELINE_FILE || "").trim();
 const baselineArtifact = (env.INPUT_BASELINE_ARTIFACT || "agentsec-baseline").trim() || "agentsec-baseline";
+const baselineTtl = (env.INPUT_BASELINE_TTL || "").trim();
+const changedOnly = String(env.INPUT_CHANGED_ONLY ?? "false").trim().toLowerCase() === "true";
+const changedSince = (env.INPUT_CHANGED_SINCE || "").trim();
 const policyRel = (env.INPUT_POLICY_FILE || "").trim();
 const annotations = String(env.INPUT_ANNOTATIONS ?? "true").trim().toLowerCase() !== "false";
 const defaultBranch = (env.DEFAULT_BRANCH || "").trim();
@@ -516,6 +519,7 @@ async function main() {
 
   const bin = await ensureBundle();
   const sarifPath = path.resolve(workspace, sarifRel);
+  const sarifAbs = path.isAbsolute(sarifRel) ? sarifRel : path.resolve(workspace, sarifRel);
   const reportPath = path.resolve(workspace, reportRel);
   fs.mkdirSync(path.dirname(sarifPath), { recursive: true });
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
@@ -523,6 +527,11 @@ async function main() {
   if (tools) args.push("--tools", tools);
   if (policyRel) args.push("--policy", path.resolve(workspace, policyRel));
   if (baselinePath) args.push("--baseline", baselinePath);
+  if (baselineTtl) args.push("--baseline-ttl", baselineTtl);
+  if (changedOnly) {
+    args.push("--changed-only");
+    if (changedSince) args.push("--since", changedSince);
+  }
   args.push(annotations ? "--annotations" : "--no-annotations");
   log(`Running: ${path.basename(bin)} ${args.join(" ")}`);
   const res = spawnSync(bin, args, { cwd: workspace, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });

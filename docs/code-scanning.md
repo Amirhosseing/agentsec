@@ -1,6 +1,6 @@
 # GitHub code scanning, baselines and PR triage
 
-The AgentSec GitHub Action (`Amirhosseing/agentsec@v0.8.0`) wraps `agentsec scan` for CI: it runs the five offline scanners, uploads one merged SARIF 2.1.0 report to GitHub code scanning, emits inline annotations, posts a sticky findings comment on pull requests, and can fail a pull request only on **new** findings by comparing against a baseline report from the default branch.
+The AgentSec GitHub Action (`Amirhosseing/agentsec@v0.9.0`) wraps `agentsec scan` for CI: it runs the five offline scanners, uploads one merged SARIF 2.1.0 report to GitHub code scanning, emits inline annotations, posts a sticky findings comment on pull requests, and can fail a pull request only on **new** findings by comparing against a baseline report from the default branch.
 
 ```yaml
 name: agentsec
@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Amirhosseing/agentsec@v0.8.0
+      - uses: Amirhosseing/agentsec@v0.9.0
         with:
           fail-on: auto                     # PRs: new findings only (>= high); pushes: high
           policy-file: .agentsec/policy.yml
@@ -35,7 +35,7 @@ jobs:
 | Input | Default | Description |
 |---|---|---|
 | `path` | `.` | Directory to scan, relative to the repository root. |
-| `version` | `0.8.0` | AgentSec release whose bundle is downloaded (ignored with `bundle-dir`). |
+| `version` | `0.9.0` | AgentSec release whose bundle is downloaded (ignored with `bundle-dir`). |
 | `bundle-dir` | — | Use a local extracted bundle instead of downloading (skips checksum, attestation and network steps). |
 | `fail-on` | `auto` | `auto` → on pull requests fail only on **new** findings at/above `high` when a baseline is available, otherwise `high`; `new` → always try the baseline (falls back to `high` with a notice when none exists); `critical`, `high`, `medium`, `low`, `info`, `none` → explicit floor. With a baseline, only **new** findings at/above the floor fail. |
 | `tools` | all | Comma-separated subset: `agent-preflight, preflight, trustgate, preflight-detect, aig`. |
@@ -99,7 +99,7 @@ jobs:
             path: infra
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Amirhosseing/agentsec@v0.8.0
+      - uses: Amirhosseing/agentsec@v0.9.0
         with:
           path: ${{ matrix.path }}
           fail-on: high

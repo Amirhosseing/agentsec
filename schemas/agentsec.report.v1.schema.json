@@ -440,6 +440,20 @@
           }
         }
       }
+    },
+    "baseline_meta": {
+      "type": "object",
+      "description": "Optional baseline provenance recorded when --baseline-ttl is used (or by `agentsec baseline expire`).",
+      "properties": {
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
     }
   }
 }

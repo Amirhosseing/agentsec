@@ -717,7 +717,7 @@ func (s *Server) toolDefs() []ToolDef {
 					"type":        "string",
 					"description": "Directory to scan, relative to the workspace (default \".\" for the workspace root).",
 				},
-				"fail_on": enumProp("Exit 2 when findings reach this severity. Default high.", "critical", "high", "medium", "low", "info", "none"),
+				"fail_on": enumProp("Exit 2 when findings reach this severity. Default high. Use 'new' to fail only on new findings (requires baseline, same floor as high).", "critical", "high", "medium", "low", "info", "none", "new"),
 				"format":  enumProp("Report format. Default json (parsed into structuredContent.report).", "json", "text", "sarif"),
 				"tools": map[string]any{
 					"type":        "array",
@@ -735,6 +735,10 @@ func (s *Server) toolDefs() []ToolDef {
 				"baseline": map[string]any{
 					"type":        "string",
 					"description": "Optional previous agentsec.report/v1 JSON file inside the workspace: findings are marked new/existing and only new findings can make the scan exit 2.",
+				},
+				"baseline_ttl": map[string]any{
+					"type":        "string",
+					"description": "Optional Go duration (for example 168h) recorded as created_at/expires_at metadata in the report, for use as a baseline.",
 				},
 				"policy": map[string]any{
 					"type":        "string",
@@ -1152,6 +1156,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		Repo        string   `json:"repo"`
 		Context     string   `json:"context"`
 		Baseline    string   `json:"baseline"`
+		BaselineTTL string   `json:"baseline_ttl"`
 		Policy      string   `json:"policy"`
 		ChangedOnly bool     `json:"changed_only"`
 		Since       string   `json:"since"`
@@ -1163,10 +1168,23 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 	if err != nil {
 		return errorResult(toolName, "format "+err.Error())
 	}
-	if strings.TrimSpace(args.FailOn) != "" {
+	if strings.EqualFold(strings.TrimSpace(args.FailOn), "new") {
+		if strings.TrimSpace(args.Baseline) == "" {
+			return errorResult(toolName, "fail_on new requires baseline")
+		}
+		args.FailOn = "high"
+	} else if strings.TrimSpace(args.FailOn) != "" {
 		if _, err := scan.ValidateFailOn(args.FailOn); err != nil {
 			return errorResult(toolName, err.Error())
 		}
+	}
+	var baselineTTL time.Duration
+	if strings.TrimSpace(args.BaselineTTL) != "" {
+		d, derr := time.ParseDuration(args.BaselineTTL)
+		if derr != nil || d <= 0 {
+			return errorResult(toolName, "baseline_ttl must be a positive Go duration such as 168h")
+		}
+		baselineTTL = d
 	}
 	var tools []string
 	if len(args.Tools) > 0 {
@@ -1229,6 +1247,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		DataDir:      toolset.DataDir,
 		Progress:     func(line string) { emitProgress(ctx, line) },
 		BaselineFile: baselineAbs,
+		BaselineTTL:  baselineTTL,
 		PolicyFile:   policyAbs,
 		ChangedOnly:  args.ChangedOnly,
 		Since:        since,

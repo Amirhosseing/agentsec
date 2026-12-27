@@ -32,8 +32,8 @@ A portable-package manifest (zip + nested installers for all nine executables) i
 ## Docker
 
 ```sh
-docker pull ghcr.io/amirhosseing/agentsec:0.8.0
-docker run --rm ghcr.io/amirhosseing/agentsec:0.8.0 version
+docker pull ghcr.io/amirhosseing/agentsec:0.9.0
+docker run --rm ghcr.io/amirhosseing/agentsec:0.9.0 version
 ```
 
 The image is multi-arch (linux/amd64, linux/arm64), distroless and runs as nonroot. See [`web.md`](web.md#docker) for the web GUI/MCP/CLI flags, healthcheck with `--ca`, and `--tokens-file` usage. The image carries the `io.modelcontextprotocol.server.name="io.github.amirhosseing/agentsec"` label used for MCP Registry ownership.
@@ -65,27 +65,27 @@ Every release publishes:
 ```sh
 sha256sum -c checksums.txt --ignore-missing
 
-gh attestation verify agentsec_0.8.0_linux_amd64.tar.gz --repo Amirhosseing/agentsec
+gh attestation verify agentsec_0.9.0_linux_amd64.tar.gz --repo Amirhosseing/agentsec
 
 cosign verify-blob \
-  --bundle agentsec_0.8.0_linux_amd64.tar.gz.sigstore.json \
-  --certificate-identity "https://github.com/Amirhosseing/agentsec/.github/workflows/release.yml@refs/tags/v0.8.0" \
+  --bundle agentsec_0.9.0_linux_amd64.tar.gz.sigstore.json \
+  --certificate-identity "https://github.com/Amirhosseing/agentsec/.github/workflows/release.yml@refs/tags/v0.9.0" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  agentsec_0.8.0_linux_amd64.tar.gz
+  agentsec_0.9.0_linux_amd64.tar.gz
 ```
 
 After extracting, `agentsec verify <bundle-dir>` checks the launcher and all eight tool binaries offline against `sbom.cdx.json` (SHA-256 + size) and exits 1 on any mismatch.
 
 ## GitHub Marketplace
 
-The composite Action is declared in [`action.yml`](../action.yml) with Marketplace metadata (name, description, branding). Publishing the Action to the GitHub Marketplace is a manual step in the GitHub UI: create/edit the release for the version tag and tick **Publish this Action to the GitHub Marketplace** (the first Marketplace release must be created through the UI). After that the Action is listed as **AgentSec Scan**; it can always be referenced directly as `uses: Amirhosseing/agentsec@v0.8.0`.
+The composite Action is declared in [`action.yml`](../action.yml) with Marketplace metadata (name, description, branding). Publishing the Action to the GitHub Marketplace is a manual step in the GitHub UI: create/edit the release for the version tag and tick **Publish this Action to the GitHub Marketplace** (the first Marketplace release must be created through the UI). After that the Action is listed as **AgentSec Scan**; it can always be referenced directly as `uses: Amirhosseing/agentsec@v0.9.0`.
 
 ## MCP Registry
 
 [`server.json`](../server.json) describes AgentSec for the official [MCP Registry](https://registry.modelcontextprotocol.io) (schema `2025-12-11`):
 
 - name `io.github.amirhosseing/agentsec`
-- OCI package `ghcr.io/amirhosseing/agentsec:0.8.0`, stdio transport, arguments `mcp serve --stdio --read-only`
+- OCI package `ghcr.io/amirhosseing/agentsec:0.9.0`, stdio transport, arguments `mcp serve --stdio --read-only`
 - the image label `io.modelcontextprotocol.server.name` proves package ownership.
 
 Publishing is a manual, authenticated step (the registry has no public anonymous publish endpoint):

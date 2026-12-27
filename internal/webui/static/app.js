@@ -936,6 +936,7 @@
       await api("/api/policy/waivers/" + encodeURIComponent(id), { method: "DELETE" });
       $("waiver-status").textContent = "Removed " + id;
       await loadPolicy();
+      await loadBaseline();
     } catch (err) {
       if (err.unauthorized) { showAuth("That token was rejected. Enter a valid token to continue."); return; }
       $("waiver-status").textContent = "Remove failed: " + (err.message || String(err));
@@ -1042,6 +1043,46 @@
     }
   }
 
+  function renderBaseline(data) {
+    const status = $("baseline-status");
+    if (!status) return;
+    const st = data && data.status ? data.status : {};
+    if (!st.exists) {
+      status.textContent = "baseline: none (" + (st.error ? "unusable" : ".agentsec/baseline-report.json not created") + ")";
+      status.className = "pill";
+      return;
+    }
+    let text = "baseline: " + st.findings + " findings ? max " + (st.max_severity || "none");
+    if (st.has_expiry) text += st.expired ? " ? EXPIRED" : " ? expires " + (st.expires_at || "").slice(0, 10);
+    else text += " ? no expiry";
+    status.textContent = text;
+    status.className = "pill " + (st.expired ? "err" : "ok");
+  }
+
+  async function loadBaseline() {
+    try {
+      const data = await api("/api/baseline");
+      renderBaseline(data);
+    } catch (err) {
+      if (err.unauthorized) return;
+      const status = $("baseline-status");
+      if (status) status.textContent = "baseline: unavailable";
+    }
+  }
+
+  async function baselineAction(path, body) {
+    const writable = !state.readOnly && state.role !== "viewer";
+    if (!writable) { showBanner("Baseline changes need an operator token outside read-only mode."); return; }
+    try {
+      const data = await api(path, { method: "POST", body });
+      renderBaseline(data);
+      await refreshHistory();
+    } catch (err) {
+      if (err.unauthorized) { showAuth("That token was rejected. Enter a valid token to continue."); return; }
+      showBanner("Baseline change failed: " + (err.message || String(err)));
+    }
+  }
+
   // ---------------------------------------------------------------------
   // Boot
   // ---------------------------------------------------------------------
@@ -1112,6 +1153,7 @@
         await loadStack();
         await refreshHistory();
         await loadPolicy();
+        await loadBaseline();
       } catch (err) {
         state.token = "";
         showAuth(err.unauthorized ? "That token was rejected. Check the token or tokens file." : (err.message || String(err)));
@@ -1171,7 +1213,15 @@
     });
     $("upload-btn").addEventListener("click", uploadFile);
     $("preview-close").addEventListener("click", hidePreview);
-    $("policy-refresh").addEventListener("click", loadPolicy);
+    $("policy-refresh").addEventListener("click", () => { loadPolicy(); loadBaseline(); });
+    $("baseline-refresh").addEventListener("click", loadBaseline);
+    $("baseline-expire").addEventListener("click", () => baselineAction("/api/baseline/expire", { ttl: $("baseline-ttl").value }));
+    $("baseline-clear-expiry").addEventListener("click", () => baselineAction("/api/baseline/expire", { clear: true }));
+    $("baseline-clear").addEventListener("click", () => {
+      if (confirm("Remove every finding from the baseline? (this cannot be undone without a fresh scan)")) {
+        baselineAction("/api/baseline/prune", { clear: true });
+      }
+    });
     $("waiver-form").addEventListener("submit", submitWaiver);
     $("waiver-action").addEventListener("change", () => {
       $("waiver-severity").disabled = $("waiver-action").value !== "override";

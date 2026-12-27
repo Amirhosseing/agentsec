@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+title: "AgentSec — one CLI, MCP server and web GUI for the Agent Security Stack"
+message: "If you use this software, please cite it as below."
+type: software
+authors:
+  - name: "Amirhosseing"
+repository-code: "https://github.com/Amirhosseing/agentsec"
+url: "https://github.com/Amirhosseing/agentsec"
+license: Apache-2.0
+version: "0.9.0"
+date-released: "2026-12-27"
+keywords:
+  - AI security
+  - MCP
+  - DevSecOps
+  - CI/CD
+  - security scanning
+  - policy-as-code
+  - SARIF
+abstract: >-
+  AgentSec is an offline unified CLI and versioned bundle for eight Agent
+  Security Stack tools (agent-preflight, preflight, trustgate,
+  preflight-detect, Agent Identity Graph, AgentIR, MCPMap, Agent Catalog).
+  It provides one scan command producing merged JSON/SARIF reports, an
+  allowlisted MCP server, a browser web GUI, a distroless Docker image and a
+  composite GitHub Action with baseline artifacts, policy-as-code scanning and
+  sticky pull-request comments.

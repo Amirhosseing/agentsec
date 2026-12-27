@@ -11,6 +11,37 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - OIDC/SSO front end for the web GUI and images per tool repository.
 - Windows arm64 bundle when all tools publish that asset.
 
+## [0.9.0] - 2026-12-27
+
+Baseline management (`agentsec baseline` CLI and GUI baseline endpoints), `fail-on: new`, baseline expiry metadata, inline waivers, Action v4 (baseline TTL, changed-only, merged SARIF from parallel jobs), MCP Registry OIDC publishing, package-manager install CI, community files and docs hub.
+
+### Added
+
+- **Baseline lifecycle management (`agentsec baseline`):**
+  - `agentsec baseline create [path] [--output FILE] [--ttl DUR]` runs a scan and writes the baseline report atomically (creates `.agentsec/` as needed); `--ttl` records `created_at`/`expires_at` in the new `baseline_meta` report block.
+  - `baseline status` (existence, finding counts, max severity, expiry), `baseline compare` (fresh scan against the stored baseline with `agentsec.report.diff/v1`), `baseline expire --ttl DUR | --clear`, `baseline prune [--keep ID] [--drop ID]`, and `baseline clear`.
+  - New report helpers in `internal/scan/baseline_cmd.go` (`LoadBaselineReport`, `SaveBaselineReport`, `InspectBaseline`, `BaselineExpiry`, `SetBaselineExpiry`, `PruneBaseline`, `CompareBaseline`, `BaselineFindingIDs`, `WriteJSONDocument`).
+  - New `baseline_meta` block in `agentsec.report/v1` (created_at/expires_at, validated in tests and the published schema).
+- **`fail-on: new`**: a first-class threshold (same floor as high) for CLI and MCP `agentsec_scan`; CLI errors unless `--baseline` is given, MCP returns an error result. `--baseline-ttl DUR` also available on `agentsec scan` and `agentsec_scan` (`baseline_ttl`).
+- **Web GUI baseline management:** `GET /api/baseline`, `POST /api/baseline/expire` (set/clear expiry), `POST /api/baseline/prune` (keep/drop/clear), `GET /api/baseline/diff?against=<job>` (stored baseline vs a finished scan job) ? operator-only, refused for viewers and in `--read-only`, audited (`baseline_expire` / `baseline_prune`). Baseline status/actions are shown in the **Policy & triage** panel.
+- **Action v4 inputs:** `baseline-ttl` (baseline expiry metadata), `changed-only` / `changed-since`, and `merge-sarif` + `merged-sarif-file` + `extra-sarif-dir` for merging SARIF from parallel jobs (`scripts/action/merge_sarif.py` with dedupe of rules/results and `ruleIndex` remapping; `test_merge_sarif.py` in CI).
+- **Distribution and CI hardening:**
+  - `.github/workflows/publish-mcp.yml` publishes `server.json` to the official MCP Registry on tags and on demand with GitHub OIDC (`id-token: write`) and cosign-verified pinned `mcp-publisher`.
+  - `.github/workflows/package-managers.yml` validates manifests (`ruby -c`, JSON/YAML) and runs `brew install` on `macos-15-intel` and `scoop install` on `windows-latest`.
+  - `.github/workflows/pages.yml` builds a static stack landing page from `docs/stack.md` (`scripts/build-site.py`) for GitHub Pages.
+- **Docs and community:** `docs/stack.md` (stack landing page with lifecycle, install, CI, schema registry and honest limits), `docs/benchmark.md` (reproducible evidence method and current synthetic evidence), `.github/CODEOWNERS`, issue/PR templates, `CITATION.cff`. Repository topics normalized across all seven stack repos.
+
+### Changed
+
+- Version bumped to **0.9.0** (`internal/version/version.go`, `action.yml` default, Dockerfile ARGs, `compose.yaml`, `server.json`, README/docs/integrations tags).
+- `agentsec init` workflow template keeps Action defaults (fail-on auto, baseline artifact upload, policy file) and now mentions the baseline workflow explicitly; `schemas/agentsec.report.v1.schema.json` includes `baseline_meta`.
+
+### Notes and limits
+
+- Baseline expiry is metadata: `agentsec scan --baseline` does not silently expire a baseline ? `baseline status` and GUI show it, and the baseline should be recreated after expiry.
+- `baseline compare` runs a fresh scan against the stored baseline; it requires the baseline file to exist and prints the diff summary.
+- MCP Registry publishing is triggered by the new workflow but requires the registry's preview OIDC flow and ownership of the namespace (validated at publish time by `mcp-publisher`).
+
 ## [0.8.0] - 2026-12-27
 
 Policy-as-code scanning (`--policy`), GitHub Action v3 (baseline artifact, `fail-on: auto`, inline annotations, `policy-file`, `sarif-category`), web GUI policy triage and job diffs, `agentsec tui`, shell completions, release packaging (Homebrew/Scoop/winget, MCP Registry `server.json`, cosign signing), CodeQL/Scorecard and a nightly cross-repository stack E2E workflow.
@@ -286,7 +317,8 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.7.0
 [0.6.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.6.0

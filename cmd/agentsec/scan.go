@@ -31,8 +31,10 @@ Flags:
   --output FILE           write the formatted report to FILE instead of stdout
   --sarif-output FILE     also write a merged SARIF 2.1.0 report to FILE
   --fail-on SEV           exit 2 when findings reach SEV: critical, high (default), medium, low, info or none
+  --fail-on new           only new findings (requires a baseline; same floor as high)
   --policy FILE           agentsec.policy/v1 YAML/JSON policy: per-path thresholds, allowlist/override rules (owner + expiry)
   --baseline FILE         previous agentsec.report/v1 JSON: mark findings new/existing and fail only on new findings
+  --baseline-ttl DUR      record created_at/expires_at metadata in the report (e.g. 168h), for use as a baseline
   --changed-only          keep only findings in files changed since --since (plus untracked files); requires a git checkout
   --since REF             git commit/ref for --changed-only (default HEAD, i.e. working tree changes)
   --annotations           emit GitHub Actions ::error / ::warning workflow commands for findings
@@ -58,6 +60,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	contextPath := ""
 	policyPath := ""
 	baselinePath := ""
+	baselineTTL := ""
 	changedOnly := false
 	since := ""
 	annotations := false
@@ -115,6 +118,13 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 			annotations = true
 		case "--no-annotations":
 			noAnnotations = true
+		case "--baseline-ttl":
+			val, ok := mcpFlagValue(args, &i, "--baseline-ttl")
+			if !ok || strings.TrimSpace(val) == "" {
+				fmt.Fprintln(env.stderr, "agentsec: scan: --baseline-ttl requires a positive Go duration such as 168h")
+				return 1
+			}
+			baselineTTL = val
 		case "--baseline":
 			val, ok := mcpFlagValue(args, &i, "--baseline")
 			if !ok || strings.TrimSpace(val) == "" {
@@ -197,6 +207,13 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		fmt.Fprintf(env.stderr, "agentsec: scan: invalid --format %q (use text, json or sarif)\n", format)
 		return 1
 	}
+	if strings.EqualFold(strings.TrimSpace(failOn), "new") {
+		if baselinePath == "" {
+			fmt.Fprintln(env.stderr, "agentsec: scan: --fail-on new requires --baseline FILE")
+			return 1
+		}
+		failOn = "high"
+	}
 	if strings.TrimSpace(failOn) != "" {
 		if _, err := scan.ValidateFailOn(failOn); err != nil {
 			fmt.Fprintf(env.stderr, "agentsec: scan: %v\n", err)
@@ -208,6 +225,15 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 			fmt.Fprintf(env.stderr, "agentsec: scan: %v\n", err)
 			return 1
 		}
+	}
+	var baselineTTLDur time.Duration
+	if baselineTTL != "" {
+		d, derr := time.ParseDuration(baselineTTL)
+		if derr != nil || d <= 0 {
+			fmt.Fprintf(env.stderr, "agentsec: scan: invalid --baseline-ttl %q (use a positive Go duration such as 168h)\n", baselineTTL)
+			return 1
+		}
+		baselineTTLDur = d
 	}
 	if since != "" && !changedOnly {
 		fmt.Fprintln(env.stderr, "agentsec: scan: --since requires --changed-only")
@@ -237,6 +263,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		Resolve:          resolve,
 		Exec:             execFn,
 		BaselineFile:     baselinePath,
+		BaselineTTL:      baselineTTLDur,
 		ChangedOnly:      changedOnly,
 		Since:            since,
 		PolicyFile:       policyPath,
