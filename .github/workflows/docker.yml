@@ -211,7 +211,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            io.modelcontextprotocol.server.name=io.github.Amirhosseing/agentsec
           build-args: |
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
