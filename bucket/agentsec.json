@@ -1,13 +1,13 @@
 {
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Unified CLI, bundle and MCP server for the Agent Security Stack",
   "homepage": "https://github.com/Amirhosseing/agentsec",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/Amirhosseing/agentsec/releases/download/v0.8.0/agentsec_0.8.0_windows_amd64.zip",
-      "hash": "a78c9fc09e7efeedb31cb3b6f47c2159385053c3526f505764a867d1ff9f85da",
-      "extract_dir": "agentsec_0.8.0_windows_amd64"
+      "url": "https://github.com/Amirhosseing/agentsec/releases/download/v0.9.0/agentsec_0.9.0_windows_amd64.zip",
+      "hash": "87814fc4c9adbc0b6948d82b92b5bb1fb12e6f198d3610f4b768ec7f32672fb0",
+      "extract_dir": "agentsec_0.9.0_windows_amd64"
     }
   },
   "bin": [
