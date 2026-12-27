@@ -139,7 +139,11 @@ func TestDataDirAndDoctorArgs(t *testing.T) {
 			t.Fatal(err)
 		}
 		touch(t, filepath.Join(cellar, "aig"))
-		link := filepath.Join(bundle, "bin", "aig-linked")
+		homebrewBin := filepath.Join(bundle, "homebrew", "bin")
+		if err := os.MkdirAll(homebrewBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(homebrewBin, "aig")
 		if err := os.Symlink(filepath.Join(cellar, "aig"), link); err != nil {
 			t.Fatal(err)
 		}
