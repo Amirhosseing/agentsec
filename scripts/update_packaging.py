@@ -87,7 +87,7 @@ def render_formula(version, sums):
     # than the older launcher in the published release archive. End-user
     # installs use the release's top-level bin/ and share/ directories.
     if File.exist?(libexec/"bin/agentsec")
-      bin.install Dir[libexec/"bin/*"].select { |path| File.file?(path) && File.executable?(path) }
+      bin.install Dir[libexec/"bin/*"].select {{ |path| File.file?(path) && File.executable?(path) }}
       bin.install_symlink libexec/"share" => "share"
     else
       bin.install "share"
