@@ -29,8 +29,15 @@ class Agentsec < Formula
     %w[agentsec mcpmap aig agentir trustgate preflight-detect agent-preflight preflight agent-catalog].each do |tool|
       bin.install tool => tool
     end
-    # Keep self-test fixtures beside bin/: the launcher resolves bin/share/<tool>.
-    bin.install "share"
+    # CI stages a source-built bundle in libexec to test the checkout rather
+    # than the older launcher in the published release archive. End-user
+    # installs use the release's top-level bin/ and share/ directories.
+    if File.exist?(libexec/"bin/agentsec")
+      bin.install Dir[libexec/"bin/*"].select { |path| File.file?(path) && File.executable?(path) }
+      bin.install_symlink libexec/"share" => "share"
+    else
+      bin.install "share"
+    end
   end
 
   test do

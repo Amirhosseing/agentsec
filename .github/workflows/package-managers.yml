@@ -47,6 +47,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - name: Build the launcher and verified tool bundle from this checkout
+        run: |
+          set -euo pipefail
+          go build -trimpath -ldflags "-s -w -X github.com/Amirhosseing/agentsec/internal/version.Version=ci" -o dist/agentsec ./cmd/agentsec
+          bash scripts/bundle-tools.sh --os darwin --arch amd64 --agentsec dist/agentsec --bundle-dir dist/bundle
       - name: Install AgentSec through a local tap
         run: |
           set -euo pipefail
@@ -58,6 +66,14 @@ jobs:
           brew install --formula ci/agentsec/agentsec
           agentsec version
           test "$(agentsec version | head -n1)" != ""
+          # The published release correctly contains the previous 0.9.0
+          # launcher. Stage the current source-built bundle in the Cellar as
+          # well, so this job tests new launcher/package-layout changes too.
+          bundle="$(brew --cellar agentsec)/$(brew list --versions agentsec | awk '{print $2}')"
+          mkdir -p "$bundle/libexec/bin"
+          cp dist/bundle/* "$bundle/libexec/bin/"
+          cp -R dist/bundle/share "$bundle/libexec/share"
+          test -L /usr/local/bin/agentsec
           agentsec doctor --require-all
       - name: Audit the formula through the local tap
         run: brew audit --formula ci/agentsec/agentsec || true
