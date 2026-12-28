@@ -3,10 +3,14 @@ name: docker
 on:
   push:
     branches: [main]
-    tags:
-      - "v*"
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: "Version tag to publish (empty = build/smoke only)."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -179,7 +183,7 @@ jobs:
 
   publish:
     name: publish ghcr.io/amirhosseing/agentsec
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
     needs: image-smoke
     runs-on: ubuntu-latest
     permissions:
@@ -215,10 +219,41 @@ jobs:
             ${{ steps.meta.outputs.labels }}
             io.modelcontextprotocol.server.name=io.github.Amirhosseing/agentsec
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ inputs.version || github.ref_name }}
             COMMIT=${{ github.sha }}
             DATE=${{ github.event.head_commit.timestamp }}
           provenance: mode=max
           sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Verify canonical MCP ownership annotation on both published architectures
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          python3 - "$version" <<'PY'
+          import json, sys, urllib.parse, urllib.request
+          version = sys.argv[1]
+          base = "https://ghcr.io/v2/amirhosseing/agentsec"
+          with urllib.request.urlopen("https://ghcr.io/token?" + urllib.parse.urlencode({"service": "ghcr.io", "scope": "repository:amirhosseing/agentsec:pull"}), timeout=45) as response:
+              token = json.load(response)["token"]
+          def get(path, accept):
+              request = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + token, "Accept": accept})
+              with urllib.request.urlopen(request, timeout=45) as response:
+                  return json.load(response)
+          index = get("/manifests/" + version, "application/vnd.oci.image.index.v1+json")
+          found = set()
+          for entry in index.get("manifests", []):
+              platform = entry.get("platform", {})
+              arch = platform.get("architecture")
+              if arch not in {"amd64", "arm64"}:
+                  continue
+              manifest = get("/manifests/" + entry["digest"], "application/vnd.oci.image.manifest.v1+json")
+              config = get("/blobs/" + manifest["config"]["digest"], "application/octet-stream")
+              label = config.get("config", {}).get("Labels", {}).get("io.modelcontextprotocol.server.name")
+              assert label == "io.github.Amirhosseing/agentsec", (arch, label)
+              found.add(arch)
+          assert found == {"amd64", "arm64"}, found
+          print("MCP ownership annotation verified on linux/amd64 and linux/arm64")
+          PY

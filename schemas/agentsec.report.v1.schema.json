@@ -176,6 +176,11 @@
           "type": "integer",
           "minimum": 0
         },
+        "unverified": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Baseline findings whose originating scanner was missing or failed, so they cannot be called fixed."
+        },
         "new_critical": {
           "type": "integer",
           "minimum": 0

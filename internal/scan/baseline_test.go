@@ -157,7 +157,7 @@ func TestFingerprintsAndBaseline(t *testing.T) {
 		t.Errorf("text missing [new] marker:\n%s", Text(third))
 	}
 
-	// Only a new medium finding (below high): exit 0, fixed counted for the removed baseline entry.
+	// The legacy scanner "gone" did not run, so its finding remains unverified.
 	legacy := first
 	legacy.Findings = []Finding{
 		{Tool: "agent-preflight", RuleID: "mcp/plaintext-secret", Title: "Literal secret", Severity: "high", Message: "literal secret in env", File: "app/.mcp.json"},
@@ -175,7 +175,7 @@ func TestFingerprintsAndBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	bd = fourth.Baseline
-	if bd.BaselineFindings != 2 || bd.New != 5 || bd.Existing != 1 || bd.Fixed != 1 || bd.NewMaxSeverity != "critical" {
+	if bd.BaselineFindings != 2 || bd.New != 5 || bd.Existing != 1 || bd.Fixed != 0 || bd.Unverified != 1 || bd.NewMaxSeverity != "critical" {
 		t.Errorf("legacy baseline diff = %+v", bd)
 	}
 	// Only a new medium finding (below high) plus one existing high: exit 0.
@@ -184,9 +184,45 @@ func TestFingerprintsAndBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fifth.Baseline.New != 1 || fifth.Baseline.Existing != 1 || fifth.Baseline.Fixed != 1 || fifth.Baseline.NewMaxSeverity != "medium" || fifth.Summary.ExitCode != 0 {
+	if fifth.Baseline.New != 1 || fifth.Baseline.Existing != 1 || fifth.Baseline.Fixed != 0 || fifth.Baseline.Unverified != 1 || fifth.Baseline.NewMaxSeverity != "medium" || fifth.Summary.ExitCode != 0 {
 		t.Errorf("agent-preflight-only baseline: %+v exit=%d", fifth.Baseline, fifth.Summary.ExitCode)
 	}
+
+	// A missing tool is unknown coverage, not evidence that its findings were fixed.
+	// Scope this baseline to agent-preflight + trustgate, matching the two
+	// scanners requested below; unrelated scanners are intentionally unverified.
+	scopedBaseline := first
+	scopedBaseline.Findings = []Finding{}
+	for _, f := range first.Findings {
+		if f.Tool == "agent-preflight" || f.Tool == "trustgate" {
+			scopedBaseline.Findings = append(scopedBaseline.Findings, f)
+		}
+	}
+	scopedPath := filepath.Join(outDir, "scoped.json")
+	writeJSONFile(t, scopedPath, scopedBaseline)
+	fake.missing = map[string]bool{"agent-preflight": true}
+	opts = baseOpts(root, fake)
+	opts.BaselineFile = scopedPath
+	opts.Tools = []string{"agent-preflight", "trustgate"}
+	missing, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing.Baseline == nil || missing.Baseline.Fixed != 0 || missing.Baseline.Unverified != 2 {
+		t.Errorf("missing-tool baseline = %+v, want fixed=0 unverified=2", missing.Baseline)
+	}
+	if missing.Summary.ExitCode != 0 {
+		t.Errorf("partial scan remains non-strict by default: %+v", missing.Summary)
+	}
+	opts.RequireAll = true
+	strict, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strict.Summary.ExitCode != 1 || strict.Baseline.Unverified != 2 || strict.Baseline.Fixed != 0 {
+		t.Errorf("require-all missing tool: summary=%+v baseline=%+v", strict.Summary, strict.Baseline)
+	}
+	fake.missing = nil
 
 	// Invalid baselines fail before scanning.
 	for _, tc := range []struct {

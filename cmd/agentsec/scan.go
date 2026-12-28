@@ -31,7 +31,7 @@ Flags:
   --output FILE           write the formatted report to FILE instead of stdout
   --sarif-output FILE     also write a merged SARIF 2.1.0 report to FILE
   --fail-on SEV           exit 2 when findings reach SEV: critical, high (default), medium, low, info or none
-  --fail-on new           only new findings (requires a baseline; same floor as high)
+  --fail-on new           only new findings (requires a baseline; policy thresholds or default high)
   --policy FILE           agentsec.policy/v1 YAML/JSON policy: per-path thresholds, allowlist/override rules (owner + expiry)
   --baseline FILE         previous agentsec.report/v1 JSON: mark findings new/existing and fail only on new findings
   --baseline-ttl DUR      record created_at/expires_at metadata in the report (e.g. 168h), for use as a baseline
@@ -40,6 +40,7 @@ Flags:
   --annotations           emit GitHub Actions ::error / ::warning workflow commands for findings
   --no-annotations        disable annotations even when GITHUB_ACTIONS=true
   --tools A,B             restrict scanners (default: all five)
+  --require-all           fail when any selected scanner is missing (recommended for CI)
   --repo OWNER/REPO       trustgate repository identity (default: derived from .git/config origin)
   --trustgate-context FILE  trustgate context JSON (branches, environments)
   --timeout DUR           per-scanner timeout (default 2m)
@@ -62,6 +63,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	baselinePath := ""
 	baselineTTL := ""
 	changedOnly := false
+	requireAll := false
 	since := ""
 	annotations := false
 	noAnnotations := false
@@ -132,6 +134,8 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			baselinePath = val
+		case "--require-all":
+			requireAll = true
 		case "--changed-only":
 			changedOnly = true
 		case "--since":
@@ -212,7 +216,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 			fmt.Fprintln(env.stderr, "agentsec: scan: --fail-on new requires --baseline FILE")
 			return 1
 		}
-		failOn = "high"
+		failOn = ""
 	}
 	if strings.TrimSpace(failOn) != "" {
 		if _, err := scan.ValidateFailOn(failOn); err != nil {
@@ -239,20 +243,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		fmt.Fprintln(env.stderr, "agentsec: scan: --since requires --changed-only")
 		return 1
 	}
-	if opts.BinDir == "" {
-		opts.BinDir = os.Getenv("AGENTSEC_BIN_DIR")
-	}
-	resolve := func(name string) (toolset.Resolved, bool) {
-		t, ok := toolset.Lookup(name)
-		if !ok {
-			return toolset.Resolved{}, false
-		}
-		return toolset.Resolve(t, opts), true
-	}
-	execFn := func(ctx context.Context, res toolset.Resolved, stepArgs []string, dir string) (string, string, int) {
-		return toolset.CaptureContext(ctx, res, stepArgs, dir)
-	}
-	report, err := scan.Run(context.Background(), scan.Options{
+	report, err := runLocalScan(opts, scan.Options{
 		Root:             root,
 		FailOn:           failOn,
 		Tools:            toolList,
@@ -260,10 +251,9 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		TrustgateContext: contextPath,
 		Version:          version.Version,
 		Timeout:          timeout,
-		Resolve:          resolve,
-		Exec:             execFn,
 		BaselineFile:     baselinePath,
 		BaselineTTL:      baselineTTLDur,
+		RequireAll:       requireAll,
 		ChangedOnly:      changedOnly,
 		Since:            since,
 		PolicyFile:       policyPath,
@@ -313,4 +303,19 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		}
 	}
 	return report.Summary.ExitCode
+}
+
+func runLocalScan(opts toolset.ResolveOptions, cfg scan.Options) (scan.Report, error) {
+	if opts.BinDir == "" {
+		opts.BinDir = os.Getenv("AGENTSEC_BIN_DIR")
+	}
+	cfg.Resolve = func(name string) (toolset.Resolved, bool) {
+		t, ok := toolset.Lookup(name)
+		if !ok {
+			return toolset.Resolved{}, false
+		}
+		return toolset.Resolve(t, opts), true
+	}
+	cfg.Exec = toolset.CaptureContext
+	return scan.Run(context.Background(), cfg)
 }

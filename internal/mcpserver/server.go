@@ -717,7 +717,7 @@ func (s *Server) toolDefs() []ToolDef {
 					"type":        "string",
 					"description": "Directory to scan, relative to the workspace (default \".\" for the workspace root).",
 				},
-				"fail_on": enumProp("Exit 2 when findings reach this severity. Default high. Use 'new' to fail only on new findings (requires baseline, same floor as high).", "critical", "high", "medium", "low", "info", "none", "new"),
+				"fail_on": enumProp("Exit 2 when findings reach this severity. Use 'new' with a baseline to preserve policy thresholds (default high).", "critical", "high", "medium", "low", "info", "none", "new"),
 				"format":  enumProp("Report format. Default json (parsed into structuredContent.report).", "json", "text", "sarif"),
 				"tools": map[string]any{
 					"type":        "array",
@@ -743,6 +743,10 @@ func (s *Server) toolDefs() []ToolDef {
 				"policy": map[string]any{
 					"type":        "string",
 					"description": "Optional agentsec.policy/v1 YAML or JSON policy file inside the workspace: per-path thresholds, allowlisted findings (owner + expiry) and severity overrides.",
+				},
+				"require_all": map[string]any{
+					"type":        "boolean",
+					"description": "When true, any selected scanner that is missing makes the scan a setup error (exit 1).",
 				},
 				"changed_only": map[string]any{
 					"type":        "boolean",
@@ -1158,6 +1162,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		Baseline    string   `json:"baseline"`
 		BaselineTTL string   `json:"baseline_ttl"`
 		Policy      string   `json:"policy"`
+		RequireAll  bool     `json:"require_all"`
 		ChangedOnly bool     `json:"changed_only"`
 		Since       string   `json:"since"`
 	}
@@ -1172,7 +1177,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		if strings.TrimSpace(args.Baseline) == "" {
 			return errorResult(toolName, "fail_on new requires baseline")
 		}
-		args.FailOn = "high"
+		args.FailOn = ""
 	} else if strings.TrimSpace(args.FailOn) != "" {
 		if _, err := scan.ValidateFailOn(args.FailOn); err != nil {
 			return errorResult(toolName, err.Error())
@@ -1248,6 +1253,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		Progress:     func(line string) { emitProgress(ctx, line) },
 		BaselineFile: baselineAbs,
 		BaselineTTL:  baselineTTL,
+		RequireAll:   args.RequireAll,
 		PolicyFile:   policyAbs,
 		ChangedOnly:  args.ChangedOnly,
 		Since:        since,

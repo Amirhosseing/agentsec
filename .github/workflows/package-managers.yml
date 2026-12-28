@@ -8,9 +8,9 @@ name: package managers
 on:
   push:
     branches: [main]
-    paths: ["Formula/**", "bucket/**", "packaging/**", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
+    paths: ["Formula/**", "bucket/**", "packaging/**", "cmd/**", "internal/**", "scripts/bundle-tools.sh", "scripts/build-release.sh", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
   pull_request:
-    paths: ["Formula/**", "bucket/**", "packaging/**", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
+    paths: ["Formula/**", "bucket/**", "packaging/**", "cmd/**", "internal/**", "scripts/bundle-tools.sh", "scripts/build-release.sh", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
   schedule:
     - cron: "19 4 * * 2"
   workflow_dispatch:
@@ -39,48 +39,130 @@ jobs:
           python3 -c 'import json; d=json.load(open("bucket/agentsec.json", encoding="utf-8")); print("scoop version", d["version"], "binaries", len(d["bin"]))'
           ruby -ryaml -e 'docs=Dir["packaging/winget/*.yaml"].map { |p| YAML.safe_load_file(p, permitted_classes: [], aliases: false) }; puts "winget manifests: #{docs.map { |d| d["PackageIdentifier"] }.join(", ")}"'
           python3 -m py_compile scripts/update_packaging.py
+          version=$(python3 -c 'import json; print(json.load(open("bucket/agentsec.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          curl -fsSL --retry 3 "https://github.com/Amirhosseing/agentsec/releases/download/v$version/checksums.txt" -o "$RUNNER_TEMP/checksums.txt"
+          python3 scripts/update_packaging.py --version "$version" --checksums "$RUNNER_TEMP/checksums.txt"
+          git diff --exit-code -- Formula bucket packaging/winget
           python3 -c 'import json,sys,os; os.environ.setdefault("PYTHONIOENCODING","utf-8"); d=json.load(open("server.json",encoding="utf-8")); print("mcp server:", d["name"], d["version"], d["packages"][0]["identifier"])'
 
   brew:
-    name: brew install formula (macos-15-intel)
+    name: brew install published release (macos-15-intel)
+    # Runs after release automation refreshes the manifest with real checksums.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the release archive through a local tap
+        run: |
+          set -euo pipefail
+          # Homebrew requires formulae to be installed through a tap. Test the
+          # immutable published archive exactly as an end user receives it.
+          tap_dir="$(brew --repository ci/agentsec)"
+          mkdir -p "$tap_dir/Formula"
+          cp Formula/agentsec.rb "$tap_dir/Formula/agentsec.rb"
+          brew install --formula ci/agentsec/agentsec
+          agentsec version
+          test -L "$(brew --prefix)/bin/agentsec"
+          agentsec tools
+          agentsec doctor --require-all
+      - name: Audit the formula through the local tap
+        run: brew audit --formula ci/agentsec/agentsec || true
+
+  brew-candidate:
+    name: brew install source candidate (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - name: Build a temporary candidate archive and formula
+        run: |
+          set -euo pipefail
+          export OS=darwin ARCH=amd64 VERSION=ci COMMIT="${GITHUB_SHA::8}" DATE=2026-01-01T00:00:00Z
+          bash scripts/build-release.sh
+          file dist/bundle/agentsec | grep 'Mach-O.*x86_64'
+          dist/bundle/agentsec version | grep -F 'agentsec ci '
+          bash scripts/bundle-tools.sh --os darwin --arch amd64 --bundle-dir dist/bundle
+          archive=agentsec_ci_darwin_amd64.tar.gz
+          tar -czf "$archive" -C dist bundle
+      - name: Install the candidate through a temporary local tap
+        env:
+          ARCHIVE: agentsec_ci_darwin_amd64.tar.gz
+        run: |
+          set -euo pipefail
+          tap_dir="$(brew --repository ci/agentsec)"
+          mkdir -p "$tap_dir/Formula"
+          python3 - "$ARCHIVE" "$tap_dir/Formula/agentsec.rb" <<'PY'
+          import hashlib, pathlib, sys
+          sys.path.insert(0, 'scripts')
+          import update_packaging as pkg
+          archive = pathlib.Path(sys.argv[1]).resolve()
+          def candidate_url(version, name):
+              return archive.as_uri()
+          pkg.release_url = candidate_url
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          sums = {pkg.archive_name('ci', os, arch): digest for os, arch in pkg.TARGETS if os != 'windows'}
+          pathlib.Path(sys.argv[2]).write_text(pkg.render_formula('ci', sums), encoding='utf-8')
+          PY
+          brew install --formula ci/agentsec/agentsec
+          agentsec version | grep -F 'agentsec ci '
+          agentsec doctor --require-all
+
+  scoop:
+    name: scoop install source candidate (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
-      - name: Build the launcher and verified tool bundle from this checkout
+      - name: Build a temporary candidate ZIP and manifest
+        shell: bash
         run: |
           set -euo pipefail
-          go build -trimpath -ldflags "-s -w -X github.com/Amirhosseing/agentsec/internal/version.Version=ci" -o dist/agentsec ./cmd/agentsec
-          bash scripts/bundle-tools.sh --os darwin --arch amd64 --agentsec dist/agentsec --bundle-dir dist/bundle
-      - name: Install AgentSec through a local tap
+          export OS=windows ARCH=amd64 VERSION=ci COMMIT="${GITHUB_SHA::8}" DATE=2026-01-01T00:00:00Z
+          bash scripts/build-release.sh
+          bash scripts/bundle-tools.sh --os windows --arch amd64 --bundle-dir dist/bundle
+          mv dist/bundle dist/agentsec_ci_windows_amd64
+          python3 -c 'import shutil; shutil.make_archive("agentsec_ci_windows_amd64", "zip", "dist", "agentsec_ci_windows_amd64")'
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          archive=pathlib.Path("agentsec_ci_windows_amd64.zip").resolve()
+          doc=json.load(open("bucket/agentsec.json",encoding="utf-8"))
+          doc["version"]="ci"
+          entry=doc["architecture"]["64bit"]
+          entry.update(url=archive.as_uri(),hash=hashlib.sha256(archive.read_bytes()).hexdigest(),extract_dir="agentsec_ci_windows_amd64")
+          pathlib.Path("bucket/agentsec-candidate.json").write_text(json.dumps(doc,indent=2)+"\n",encoding="utf-8")
+          PY
+      - name: Install Scoop if missing
+        shell: powershell
         run: |
-          set -euo pipefail
-          # Homebrew no longer accepts arbitrary formula paths outside taps.
-          # Use a temporary tap rather than disabling that trust boundary.
-          tap_dir="$(brew --repository ci/agentsec)"
-          mkdir -p "$tap_dir/Formula"
-          cp Formula/agentsec.rb "$tap_dir/Formula/agentsec.rb"
-          brew install --formula ci/agentsec/agentsec
+          if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+            Invoke-RestMethod get.scoop.sh | Invoke-Expression
+          }
+          $shims = Join-Path $HOME "scoop\shims"
+          if (-not (Test-Path $shims)) { throw "Scoop shim directory is missing: $shims" }
+          Add-Content $env:GITHUB_PATH $shims
+          $env:PATH = "$shims;$env:PATH"
+          scoop --version
+      - name: Install AgentSec from the manifest
+        shell: powershell
+        run: |
+          $manifest = (Resolve-Path "bucket/agentsec-candidate.json").Path
+          scoop install $manifest
+          if ($LASTEXITCODE -ne 0) { throw "Scoop installation failed with exit code $LASTEXITCODE" }
           agentsec version
-          test "$(agentsec version | head -n1)" != ""
-          # The published release correctly contains the previous 0.9.0
-          # launcher. Stage the current source-built bundle in the Cellar as
-          # well, so this job tests new launcher/package-layout changes too.
-          bundle="$(brew --cellar agentsec)/$(brew list --versions agentsec | awk '{print $2}')"
-          mkdir -p "$bundle/libexec/bin"
-          find dist/bundle -maxdepth 1 -type f -exec cp {} "$bundle/libexec/bin/" \;
-          cp -R dist/bundle/share "$bundle/libexec/share"
-          test -L /usr/local/bin/agentsec
-          agentsec version | grep -q 'agentsec ci'
-          agentsec doctor --require-all
-      - name: Audit the formula through the local tap
-        run: brew audit --formula ci/agentsec/agentsec || true
+          agentsec tools
 
-  scoop:
-    name: scoop install manifest (windows-latest)
+  scoop-release:
+    name: scoop install published release (windows-latest)
+    # Runs after release automation refreshes the manifest with real checksums.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -96,11 +178,11 @@ jobs:
           Add-Content $env:GITHUB_PATH $shims
           $env:PATH = "$shims;$env:PATH"
           scoop --version
-      - name: Install AgentSec from the manifest
+      - name: Install AgentSec from the published manifest
         shell: powershell
         run: |
           $manifest = (Resolve-Path "bucket/agentsec.json").Path
           scoop install $manifest
           if ($LASTEXITCODE -ne 0) { throw "Scoop installation failed with exit code $LASTEXITCODE" }
           agentsec version
-          agentsec tools
+          agentsec doctor --require-all

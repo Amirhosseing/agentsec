@@ -344,13 +344,14 @@ func handleJobDiff(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server
 	}
 	diff := scan.DiffReports(fromRep, toRep)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"schema":    diff.Schema,
-		"from":      map[string]any{"id": other, "job": fromSnap.Tool, "started_at": fromSnap.StartedAt},
-		"to":        map[string]any{"id": id, "job": toSnap.Tool, "started_at": toSnap.StartedAt},
-		"new":       diff.New,
-		"fixed":     diff.Fixed,
-		"changed":   diff.Changed,
-		"unchanged": diff.Unchanged,
-		"summary":   diff.Summary,
+		"schema":     diff.Schema,
+		"from":       map[string]any{"id": other, "job": fromSnap.Tool, "started_at": fromSnap.StartedAt},
+		"to":         map[string]any{"id": id, "job": toSnap.Tool, "started_at": toSnap.StartedAt},
+		"new":        diff.New,
+		"fixed":      diff.Fixed,
+		"unverified": diff.Unverified,
+		"changed":    diff.Changed,
+		"unchanged":  diff.Unchanged,
+		"summary":    diff.Summary,
 	})
 }

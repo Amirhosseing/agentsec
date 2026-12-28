@@ -12,7 +12,7 @@ func TestDiffReports(t *testing.T) {
 		{Tool: "preflight", RuleID: "keycloak/x", Severity: "medium", File: "kc.env", Message: "changed", Fingerprint: "33333333333333333333333333333333"},
 		{Tool: "agent-preflight", RuleID: "mcp/a", Severity: "high", File: "a/.mcp.json", Message: "policy", Fingerprint: "44444444444444444444444444444444"},
 	}}
-	to := Report{Findings: []Finding{
+	to := Report{Tools: []ToolResult{{Name: "trustgate", Status: StatusRan}}, Findings: []Finding{
 		{Tool: "aig", RuleID: "AIG-001", Severity: "high", File: "a.json", Message: "same", Fingerprint: "11111111111111111111111111111111"},
 		{Tool: "preflight", RuleID: "keycloak/x", Severity: "low", File: "kc.env", Message: "changed", Fingerprint: "33333333333333333333333333333333"},
 		{Tool: "agent-preflight", RuleID: "mcp/a", Severity: "high", File: "a/.mcp.json", Message: "policy", Fingerprint: "44444444444444444444444444444444",
@@ -38,6 +38,17 @@ func TestDiffReports(t *testing.T) {
 	}
 	if len(diff.Fixed) != 1 || diff.Fixed[0].RuleID != "TG-003" {
 		t.Errorf("fixed = %+v", diff.Fixed)
+	}
+	for _, partial := range []Report{
+		{Findings: to.Findings},
+		{Findings: to.Findings, Tools: []ToolResult{{Name: "trustgate", Status: StatusMissing}}},
+		{Findings: to.Findings, Tools: []ToolResult{{Name: "trustgate", Status: StatusError}}},
+		{Findings: to.Findings, Tools: to.Tools, ChangedOnly: &ChangedOnlyInfo{Files: []string{"other.yml"}}},
+	} {
+		d := DiffReports(from, partial)
+		if d.Summary.Fixed != 0 || d.Summary.Unverified != 1 || len(d.Unverified) != 1 || d.Unverified[0].RuleID != "TG-003" {
+			t.Errorf("incomplete diff: %+v", d)
+		}
 	}
 	if len(diff.Changed) != 2 {
 		t.Fatalf("changed = %+v", diff.Changed)

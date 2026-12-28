@@ -188,13 +188,14 @@ func handleBaselineDiff(w http.ResponseWriter, r *http.Request, srv *mcpserver.S
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"schema":    diff.Schema,
-		"from":      map[string]any{"file": scan.BaselineFileName},
-		"to":        map[string]any{"id": id, "job": snap.Tool, "started_at": snap.StartedAt},
-		"new":       diff.New,
-		"fixed":     diff.Fixed,
-		"changed":   diff.Changed,
-		"unchanged": diff.Unchanged,
-		"summary":   diff.Summary,
+		"schema":     diff.Schema,
+		"from":       map[string]any{"file": scan.BaselineFileName},
+		"to":         map[string]any{"id": id, "job": snap.Tool, "started_at": snap.StartedAt},
+		"new":        diff.New,
+		"fixed":      diff.Fixed,
+		"unverified": diff.Unverified,
+		"changed":    diff.Changed,
+		"unchanged":  diff.Unchanged,
+		"summary":    diff.Summary,
 	})
 }

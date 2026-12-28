@@ -20,15 +20,15 @@ inputs:
     required: false
     default: "."
   version:
-    description: "AgentSec release version whose bundle is downloaded (e.g. 0.9.0). Ignored when bundle-dir is set."
+    description: "AgentSec release version whose bundle is downloaded (e.g. 0.9.1). Ignored when bundle-dir is set."
     required: false
-    default: "0.9.0"
+    default: "0.9.1"
   bundle-dir:
     description: "Path to an already extracted AgentSec bundle directory (skips download; useful for air-gapped or testing setups)."
     required: false
     default: ""
   fail-on:
-    description: "Severity threshold that fails the step (critical, high, medium, low, info, none), or 'auto' (default: on pull requests fail only on new findings at/above high when a baseline artifact exists, otherwise high) or 'new' (fail only on new findings at/above high). SARIF is uploaded even when the scan fails."
+    description: "Severity threshold that fails the step (critical, high, medium, low, info, none), or 'auto' (default: on pull requests compare new findings with a baseline artifact while preserving policy thresholds) or 'new' (fail only on new findings using the effective policy threshold). SARIF is uploaded even when the scan fails."
     required: false
     default: "auto"
   tools:
@@ -59,6 +59,10 @@ inputs:
     description: "Optional Go duration (for example 168h) recorded as created_at/expires_at metadata in the baseline report uploaded to the default branch."
     required: false
     default: ""
+  require-all:
+    description: "Fail with exit code 1 if any selected scanner is missing. Disable only when reduced scan coverage is intentional."
+    required: false
+    default: "true"
   changed-only:
     description: "Only keep findings in files changed in git since changed-since (plus untracked files); the scan root must be inside a git repository."
     required: false
@@ -144,6 +148,7 @@ runs:
         INPUT_BASELINE_ARTIFACT: ${{ inputs.baseline-artifact }}
         INPUT_BASELINE_TTL: ${{ inputs.baseline-ttl }}
         INPUT_CHANGED_ONLY: ${{ inputs.changed-only }}
+        INPUT_REQUIRE_ALL: ${{ inputs.require-all }}
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_POLICY_FILE: ${{ inputs.policy-file }}
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
@@ -154,7 +159,7 @@ runs:
       run: node "$GITHUB_ACTION_PATH/scripts/action/scan.mjs"
 
     - name: Upload baseline report artifact
-      if: ${{ always() && inputs.upload-baseline == 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.scan.outputs.report-written == 'true' }}
+      if: ${{ always() && inputs.upload-baseline == 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.scan.outputs.baseline-ready == 'true' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.baseline-artifact }}
@@ -176,7 +181,7 @@ runs:
         sarif_file: ${{ inputs.merged-sarif-file }}
         category: ${{ inputs.sarif-category }}
     - name: Upload SARIF to GitHub code scanning
-      if: ${{ always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
+      if: ${{ always() && inputs.merge-sarif != 'true' && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
       uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
       with:
         sarif_file: ${{ inputs.sarif-file }}

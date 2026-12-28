@@ -6,12 +6,16 @@ name: publish to MCP Registry
 # with cosign before running it. The registry is currently in preview.
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      version:
+        description: "Version to publish (for example 0.9.1)."
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to publish (for example 0.9.0). Empty = the tag version."
+        description: "Version to publish (for example 0.9.1). Empty = the tag version."
         required: false
         default: ""
 
@@ -26,7 +30,7 @@ jobs:
     timeout-minutes: 15
     env:
       MCP_PUBLISHER_VERSION: v1.8.28
-      VERSION: ${{ github.event.inputs.version || github.ref_name }}
+      VERSION: ${{ inputs.version || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

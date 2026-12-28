@@ -1,0 +1,47 @@
+name: update bundled tools
+
+# Opens reviewed lockfile update PRs; it never downloads tools at runtime or
+# merges/releases a changed dependency set automatically.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Refresh lockfile from published release metadata
+        run: python3 scripts/update-tools.py
+      - name: Validate the changed bundle
+        run: |
+          set -euo pipefail
+          bash scripts/build-release.sh
+          bash scripts/bundle-tools.sh --os linux --arch amd64 --bundle-dir dist/bundle
+          python3 scripts/make-sbom.py --bundle dist/bundle --version ci --platform linux/amd64 --output dist/bundle/sbom.cdx.json
+          bash scripts/smoke-test.sh dist/bundle
+          python3 scripts/action/test-action.py dist/bundle
+      - name: Open a reviewed lockfile update PR
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
+        with:
+          branch: automation/update-tool-pins
+          delete-branch: true
+          title: "chore: refresh pinned tool releases"
+          commit-message: "chore: refresh pinned tool releases"
+          body: |
+            Automated refresh of `tools.lock` and `tools.sha256` from the latest published releases.
+
+            Verified with the real downloaded Linux bundle, checksum validation, bundle smoke tests and the GitHub Action integration scenarios. Review the per-tool upstream release notes before merging.
+          labels: dependencies

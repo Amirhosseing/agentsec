@@ -259,6 +259,7 @@ func SARIF(r Report) SARIFDocument {
 			"new":              r.Baseline.New,
 			"existing":         r.Baseline.Existing,
 			"fixed":            r.Baseline.Fixed,
+			"unverified":       r.Baseline.Unverified,
 			"newMaxSeverity":   r.Baseline.NewMaxSeverity,
 		}
 	}

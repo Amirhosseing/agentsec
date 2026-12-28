@@ -85,6 +85,9 @@ type Options struct {
 	// BaselineTTL optionally expires the baseline report at generation time
 	// (Go duration such as 168h). Empty means no expiry.
 	BaselineTTL time.Duration
+	// RequireAll makes any selected missing scanner a setup error. It is the
+	// safe default for CI, where silently reduced coverage must not pass.
+	RequireAll bool
 	// ChangedOnly restricts findings to files changed since Since (plus
 	// untracked files) when the scan root is inside a git repository. Findings
 	// without a file path are always kept.
@@ -342,16 +345,17 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		contextAbs = c
 	}
 
-	var (
-		baselineSet   map[string]bool
-		baselineCount int
-	)
+	var baselineSnapshot *BaselineSnapshot
 	if strings.TrimSpace(opts.BaselineFile) != "" {
-		bs, bc, err := LoadBaseline(opts.BaselineFile)
+		snapshot, err := LoadBaselineSnapshot(opts.BaselineFile)
 		if err != nil {
 			return Report{}, err
 		}
-		baselineSet, baselineCount = bs, bc
+		baselineSnapshot = &snapshot
+	}
+	baselineSet := map[string]bool(nil)
+	if baselineSnapshot != nil {
+		baselineSet = baselineSnapshot.Findings
 	}
 	var (
 		changedSet map[string]bool
@@ -469,10 +473,10 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 			progress("[scan] policy warning: %s", warning)
 		}
 	}
-	if baselineSet != nil {
-		report.Baseline = applyBaseline(report.Findings, baselineSet, baselineCount, fullFindings)
+	if baselineSnapshot != nil {
+		report.Baseline = applyBaseline(report.Findings, *baselineSnapshot, fullFindings, report.Tools)
 		// applyBaseline sets Status; existing/new markers survive filtering.
-		progress("[scan] baseline: %d new, %d existing, %d fixed", report.Baseline.New, report.Baseline.Existing, report.Baseline.Fixed)
+		progress("[scan] baseline: %d new, %d existing, %d fixed, %d unverified", report.Baseline.New, report.Baseline.Existing, report.Baseline.Fixed, report.Baseline.Unverified)
 	}
 	// Tool finding counts reflect the displayed findings.
 	perTool := map[string]int{}
@@ -483,7 +487,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		report.Tools[i].Findings = perTool[report.Tools[i].Name]
 	}
 
-	summarize(&report, pol, explicitFailOn)
+	summarize(&report, pol, explicitFailOn, opts.RequireAll)
 	return report, nil
 }
 
@@ -542,7 +546,7 @@ func applyPolicy(findings []Finding, pol policy.Policy, now time.Time) *PolicyIn
 	return info
 }
 
-func summarize(report *Report, pol *policy.Policy, explicitFailOn bool) {
+func summarize(report *Report, pol *policy.Policy, explicitFailOn bool, requireAll bool) {
 	s := Summary{FailOn: report.FailOn, MaxSeverity: "none"}
 	for _, tr := range report.Tools {
 		switch tr.Status {
@@ -594,6 +598,8 @@ func summarize(report *Report, pol *policy.Policy, explicitFailOn bool) {
 	}
 	switch {
 	case s.ToolsError > 0:
+		s.ExitCode = 1
+	case requireAll && s.ToolsMissing > 0:
 		s.ExitCode = 1
 	case s.ToolsRun == 0 && s.ToolsNoTargets == 0:
 		// Every selected scanner was missing: setup failure rather than clean.

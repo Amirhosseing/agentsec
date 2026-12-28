@@ -1,6 +1,6 @@
 # GitHub code scanning, baselines and PR triage
 
-The AgentSec GitHub Action (`Amirhosseing/agentsec@v0.9.0`) wraps `agentsec scan` for CI: it runs the five offline scanners, uploads one merged SARIF 2.1.0 report to GitHub code scanning, emits inline annotations, posts a sticky findings comment on pull requests, and can fail a pull request only on **new** findings by comparing against a baseline report from the default branch.
+The AgentSec GitHub Action (`Amirhosseing/agentsec@v0.9.1`) wraps `agentsec scan` for CI: it runs the five offline scanners, uploads one merged SARIF 2.1.0 report to GitHub code scanning, emits inline annotations, posts a sticky findings comment on pull requests, and can fail a pull request only on **new** findings by comparing against a baseline report from the default branch.
 
 ```yaml
 name: agentsec
@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Amirhosseing/agentsec@v0.9.0
+      - uses: Amirhosseing/agentsec@v0.9.1
         with:
           fail-on: auto                     # PRs: new findings only (>= high); pushes: high
           policy-file: .agentsec/policy.yml
@@ -30,21 +30,22 @@ jobs:
 
 `agentsec init` generates this workflow (with the current version) plus a starter policy file.
 
-## Action inputs and outputs (v3)
+## Action inputs and outputs (v4)
 
 | Input | Default | Description |
 |---|---|---|
 | `path` | `.` | Directory to scan, relative to the repository root. |
-| `version` | `0.9.0` | AgentSec release whose bundle is downloaded (ignored with `bundle-dir`). |
+| `version` | `0.9.1` | AgentSec release whose bundle is downloaded (ignored with `bundle-dir`). |
 | `bundle-dir` | — | Use a local extracted bundle instead of downloading (skips checksum, attestation and network steps). |
-| `fail-on` | `auto` | `auto` → on pull requests fail only on **new** findings at/above `high` when a baseline is available, otherwise `high`; `new` → always try the baseline (falls back to `high` with a notice when none exists); `critical`, `high`, `medium`, `low`, `info`, `none` → explicit floor. With a baseline, only **new** findings at/above the floor fail. |
+| `fail-on` | `auto` | `auto` → on pull requests compare **new** findings against a default-branch baseline; `new` → always try the baseline. Both preserve the effective policy threshold (built-in `high` when no policy overrides it). `critical`, `high`, `medium`, `low`, `info`, `none` → explicit floor overriding policy. With a baseline, only **new** findings at/above the effective floor fail. |
+| `require-all` | `true` | Fail with exit 1 if any selected scanner is missing; set `false` only for intentionally reduced coverage. |
 | `tools` | all | Comma-separated subset: `agent-preflight, preflight, trustgate, preflight-detect, aig`. |
 | `policy-file` | — | Path to an `agentsec.policy/v1` file (for example `.agentsec/policy.yml`). See [policy.md](policy.md). |
 | `sarif-file` | `agentsec.sarif` | Output SARIF file. |
 | `report-file` | `agentsec-report.json` | Output `agentsec.report/v1` JSON report. |
 | `baseline-file` | — | A previous report path, or `auto` to download the baseline artifact (also enables baseline comparison for an explicit `fail-on` value). |
 | `baseline-artifact` | `agentsec-baseline` | Name of the baseline workflow artifact. |
-| `upload-baseline` | `true` | On pushes to the default branch, upload the JSON report as the baseline artifact (retention 30 days, overwritten on each push). |
+| `upload-baseline` | `true` | On pushes to the default branch, upload only full reports without missing or failed scanners as the baseline artifact (retention 30 days, overwritten on each push). |
 | `annotations` | `true` | Emit inline `::error` / `::warning` workflow commands. |
 | `comment-pr` | `true` | Create/update the sticky PR comment. |
 | `upload-sarif` | `true` | Upload SARIF to code scanning. |
@@ -56,9 +57,9 @@ Outputs: `exit-code`, `sarif-file`, `report-file`, `comment-url`, `baseline-used
 
 ## How the baseline flow works
 
-1. **Push to the default branch:** the scan runs with `fail-on: auto` → high. Even when it exits 2 (findings present), the report is written, and the **Upload baseline report artifact** step stores `agentsec-report.json` as the artifact named by `baseline-artifact` (default `agentsec-baseline`).
+1. **Push to the default branch:** the scan runs with `fail-on: auto`, using the effective policy threshold (built-in `high` when no policy overrides it). Even when it exits 2 (findings present), the report is written, and the **Upload baseline report artifact** step stores `agentsec-report.json` as the artifact named by `baseline-artifact` (default `agentsec-baseline`).
 2. **Pull request:** with `fail-on: auto` (or `new`, or `baseline-file: auto`) the action lists artifacts named `agentsec-baseline` through the REST API, keeps the newest non-expired artifact produced on the repository's default branch, downloads its zip, extracts it, and passes the contained `agentsec.report/v1` file to `agentsec scan --baseline`.
-3. `agentsec scan` marks every finding whose fingerprint exists in the baseline as `existing` and the others as `new`; only **new** findings at or above `high` can fail the PR. The report contains `baseline: {baseline_findings, new, existing, fixed, new_*}` and SARIF results carry `partialFingerprints` plus external `suppressions` for existing findings.
+3. `agentsec scan` marks every finding whose fingerprint exists in the baseline as `existing` and the others as `new`; only **new** findings at or above the effective policy threshold can fail the PR. The report contains `baseline: {baseline_findings, new, existing, fixed, unverified, new_*}`; findings whose scanner did not run are `unverified`, not `fixed`. SARIF results carry `partialFingerprints` plus external `suppressions` for existing findings.
 4. If no baseline artifact exists yet (first run, expired, or missing `actions: read`), the action logs a notice/warning and continues without a baseline: every finding is treated as new and `fail-on` resolves to `high`.
 
 Baseline fingerprints are stable 32-hex hashes of `tool + rule_id + file + message + title` (line numbers and scanner versions are excluded), so moving code around does not create phantom "new" findings, while changing the message or file does.
@@ -99,7 +100,7 @@ jobs:
             path: infra
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Amirhosseing/agentsec@v0.9.0
+      - uses: Amirhosseing/agentsec@v0.9.1
         with:
           path: ${{ matrix.path }}
           fail-on: high

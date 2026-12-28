@@ -213,6 +213,7 @@ func TestJobDiffAPI(t *testing.T) {
 	}
 	toReport := map[string]any{
 		"schema": "agentsec.report/v1",
+		"tools":  []any{map[string]any{"name": "trustgate", "status": "ran"}},
 		"findings": []any{
 			map[string]any{"tool": "aig", "rule_id": "AIG-001", "severity": "high", "file": "a.json", "fingerprint": "11111111111111111111111111111111"},
 			map[string]any{"tool": "trustgate", "rule_id": "TG-010", "severity": "critical", "file": ".github/workflows/x.yml", "fingerprint": "33333333333333333333333333333333"},

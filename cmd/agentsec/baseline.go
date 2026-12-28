@@ -39,7 +39,6 @@ or the current directory for the other subcommands).
 Expired baselines are never silently used: status/compare print the expiry, and
 Give a fresh baseline when expired.`
 
-
 func cmdBaseline(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(env.stdout, baselineHelp)
@@ -164,9 +163,17 @@ func cmdBaseline(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 			return 1
 		}
 	}
-	_ = repo
-	_ = contextPath
-	_ = timeoutStr
+	cfg := scan.Options{Root: absRoot, Repo: repo, TrustgateContext: contextPath, PolicyFile: policyPath}
+	if tools != "" {
+		cfg.Tools = strings.Split(tools, ",")
+	}
+	if timeoutStr != "" {
+		cfg.Timeout, err = time.ParseDuration(timeoutStr)
+		if err != nil || cfg.Timeout <= 0 {
+			fmt.Fprintln(env.stderr, "agentsec: baseline: invalid --timeout")
+			return 1
+		}
+	}
 	if output != "" {
 		baselinePath = resolveBaselinePath(absRoot, output)
 	}
@@ -181,11 +188,13 @@ func cmdBaseline(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	}
 	switch sub {
 	case "create":
-		return baselineCreate(env, opts, absRoot, baselinePath, duration, policyPath, tools)
+		cfg.BaselineTTL = duration
+		cfg.RequireAll = true
+		return baselineCreate(env, opts, baselinePath, cfg)
 	case "status":
 		return baselineStatus(env, absRoot, baselinePath, asJSON)
 	case "compare":
-		return baselineCompare(env, opts, absRoot, baselinePath, policyPath, tools, asJSON)
+		return baselineCompare(env, opts, baselinePath, cfg, asJSON)
 	case "expire":
 		return baselineExpire(env, baselinePath, duration, ttl == "clear", asJSON)
 	case "prune":
@@ -205,32 +214,22 @@ func resolveBaselinePath(root, given string) string {
 	return filepath.Join(root, given)
 }
 
-func baselineCreate(env cliEnv, opts toolset.ResolveOptions, root, path string, ttl time.Duration, policyPath, toolList string) int {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		fmt.Fprintf(env.stderr, "agentsec: baseline: cannot create baseline directory: %v\n", err)
+func baselineCreate(env cliEnv, opts toolset.ResolveOptions, path string, cfg scan.Options) int {
+	report, err := runLocalScan(opts, cfg)
+	if err != nil {
+		fmt.Fprintf(env.stderr, "agentsec: baseline: %v\n", err)
 		return 1
 	}
-	args := []string{root, "--format", "json", "--output", path, "--sarif-output", path + ".sarif"}
-	if policyPath != "" {
-		args = append(args, "--policy", policyPath)
+	if report.Summary.ExitCode == 1 {
+		fmt.Fprint(env.stderr, scan.Text(report))
+		return 1
 	}
-	if toolList != "" {
-		args = append(args, "--tools", toolList)
+	if err := scan.WriteJSONDocument(path+".sarif", scan.SARIF(report)); err != nil {
+		fmt.Fprintf(env.stderr, "agentsec: baseline: %v\n", err)
+		return 1
 	}
-	if ttl > 0 {
-		args = append(args, "--baseline-ttl", ttl.String())
-	}
-	if opts.BinDir != "" {
-		args = append(args, "--bin-dir", opts.BinDir)
-	}
-	code := cmdScan(env, opts, args)
-	if code != 0 && code != 2 {
-		return code
-	}
-	// The scan report is the baseline document; write it atomically as well so
-	// .agentsec/ is created even when --output points to a new directory.
-	if _, err := os.Stat(path); err != nil {
-		fmt.Fprintf(env.stderr, "agentsec: baseline: no report was written to %s\n", path)
+	if err := scan.SaveBaselineReport(path, report); err != nil {
+		fmt.Fprintf(env.stderr, "agentsec: baseline: %v\n", err)
 		return 1
 	}
 	st := scan.InspectBaseline(path, time.Now())
@@ -249,34 +248,40 @@ func baselineStatus(env cliEnv, root, path string, asJSON bool) int {
 	if !st.Exists && !st.Valid {
 		return 1
 	}
-	if st.Expired {
+	if st.Expired && !asJSON {
 		fmt.Fprintln(env.stdout, "baseline is expired: recreate it with `agentsec baseline create` before using --baseline")
 	}
 	return 0
 }
 
-func baselineCompare(env cliEnv, opts toolset.ResolveOptions, root, path string, policyPath, toolList string, asJSON bool) int {
-	args := []string{root, "--format", "json", "--output", filepath.Join(os.TempDir(), "agentsec-baseline-compare.json")}
-	if policyPath != "" {
-		args = append(args, "--policy", policyPath)
-	}
-	if toolList != "" {
-		args = append(args, "--tools", toolList)
-	}
-	if opts.BinDir != "" {
-		args = append(args, "--bin-dir", opts.BinDir)
-	}
-	// The comparison itself is computed from a fresh scan and the stored baseline.
-	code := cmdScan(env, opts, args)
-	if code == 1 {
+func baselineCompare(env cliEnv, opts toolset.ResolveOptions, path string, cfg scan.Options, asJSON bool) int {
+	from, err := scan.LoadBaselineReport(path)
+	if err != nil {
+		fmt.Fprintf(env.stderr, "agentsec: baseline: %v\n", err)
 		return 1
 	}
-	st := scan.InspectBaseline(path, time.Now())
-	if !st.Valid || !st.Exists {
-		fmt.Fprintf(env.stderr, "agentsec: baseline: no usable baseline at %s (%s)\n", path, st.ErrorMessage)
+	if expired, _, _ := scan.BaselineExpiry(from, time.Now()); expired {
+		fmt.Fprintln(env.stderr, "agentsec: baseline has expired; recreate it before relying on this comparison")
+	}
+	to, err := runLocalScan(opts, cfg)
+	if err != nil {
+		fmt.Fprintf(env.stderr, "agentsec: baseline: %v\n", err)
 		return 1
 	}
-	fmt.Fprintln(env.stdout, scan.PrintBaselineStatus(st))
+	diff := scan.DiffReports(from, to)
+	if asJSON {
+		if err := json.NewEncoder(env.stdout).Encode(diff); err != nil {
+			fmt.Fprintln(env.stderr, err)
+			return 1
+		}
+	} else {
+		s := diff.Summary
+		fmt.Fprintf(env.stdout, "baseline: %d new, %d fixed, %d unverified, %d changed, %d unchanged\n", s.New, s.Fixed, s.Unverified, s.Changed, s.Unchanged)
+	}
+	if to.Summary.ExitCode == 1 || to.Summary.ToolsMissing > 0 {
+		fmt.Fprintf(env.stderr, "agentsec: baseline: incomplete scan (%d missing, %d failed)\n", to.Summary.ToolsMissing, to.Summary.ToolsError)
+		return 1
+	}
 	return 0
 }
 

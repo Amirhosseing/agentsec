@@ -149,3 +149,28 @@ jobs:
           git fetch origin main
           git rebase origin/main
           git push origin HEAD:main
+
+  # Publish the referenced OCI package only after the immutable archives have
+  # passed signature/provenance verification and been released. MCP publication
+  # then waits for the image ownership annotation to be verified on both arches.
+  image:
+    name: build and verify the release container
+    needs: publish
+    uses: ./.github/workflows/docker.yml
+    with:
+      version: ${{ github.ref_name }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  mcp-registry:
+    name: publish verified image to MCP Registry
+    needs: image
+    uses: ./.github/workflows/publish-mcp.yml
+    with:
+      version: ${{ github.ref_name }}
+    permissions:
+      contents: read
+      id-token: write
