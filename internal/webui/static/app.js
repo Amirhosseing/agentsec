@@ -1015,10 +1015,11 @@
       box.appendChild(el("p", { class: "diff-summary" },
         el("span", { class: "pill " + (s.new ? "warn" : "ok"), text: s.new + " new" }), " ",
         el("span", { class: "pill " + (s.fixed ? "ok" : ""), text: s.fixed + " fixed" }), " ",
+        el("span", { class: "pill " + (s.unverified ? "warn" : ""), text: (s.unverified || 0) + " unverified" }), " ",
         el("span", { class: "pill " + (s.changed ? "warn" : ""), text: s.changed + " changed" }), " ",
         el("span", { class: "pill", text: s.unchanged + " unchanged" })
       ));
-      const sections = [["New findings", d.new, "new"], ["Fixed findings", d.fixed, "fixed"]];
+      const sections = [["New findings", d.new, "new"], ["Fixed findings", d.fixed, "fixed"], ["Unverified findings", d.unverified, "unverified"]];
       for (const [title, list, tag] of sections) {
         if (!list || !list.length) continue;
         box.appendChild(el("h4", { text: title + " (" + list.length + ")" }));
@@ -1036,7 +1037,7 @@
         }
         box.appendChild(ul);
       }
-      if (!s.new && !s.fixed && !s.changed) box.appendChild(el("p", { class: "muted", text: "No new, fixed or changed findings between these jobs." }));
+      if (!s.new && !s.fixed && !s.changed && !s.unverified) box.appendChild(el("p", { class: "muted", text: "No new, fixed or changed findings between these jobs." }));
     } catch (err) {
       if (err.unauthorized) { showAuth("That token was rejected. Enter a valid token to continue."); return; }
       box.appendChild(el("p", { class: "form-error", text: "Diff failed: " + (err.message || String(err)) }));

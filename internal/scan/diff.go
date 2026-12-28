@@ -25,6 +25,7 @@ type FindingChange struct {
 type DiffSummary struct {
 	New              int    `json:"new"`
 	Fixed            int    `json:"fixed"`
+	Unverified       int    `json:"unverified"`
 	Changed          int    `json:"changed"`
 	Unchanged        int    `json:"unchanged"`
 	NewMaxSeverity   string `json:"new_max_severity"`
@@ -34,12 +35,13 @@ type DiffSummary struct {
 // ReportDiff is the result of comparing two agentsec.report/v1 reports by
 // finding fingerprint (the same identity used by --baseline).
 type ReportDiff struct {
-	Schema    string          `json:"schema"`
-	New       []Finding       `json:"new"`
-	Fixed     []Finding       `json:"fixed"`
-	Changed   []FindingChange `json:"changed"`
-	Unchanged int             `json:"unchanged"`
-	Summary   DiffSummary     `json:"summary"`
+	Schema     string          `json:"schema"`
+	New        []Finding       `json:"new"`
+	Fixed      []Finding       `json:"fixed"`
+	Unverified []Finding       `json:"unverified"`
+	Changed    []FindingChange `json:"changed"`
+	Unchanged  int             `json:"unchanged"`
+	Summary    DiffSummary     `json:"summary"`
 }
 
 func policyLabel(f Finding) string {
@@ -50,7 +52,7 @@ func policyLabel(f Finding) string {
 }
 
 // DiffReports compares two scan reports. "New" findings exist only in to,
-// "fixed" findings exist only in from, and findings in both are "changed" when
+// "fixed" findings require current coverage, and findings in both are "changed" when
 // their severity or policy decision differs (otherwise unchanged).
 func DiffReports(from, to Report) ReportDiff {
 	fromSet := make(map[string]Finding, len(from.Findings))
@@ -104,8 +106,21 @@ func DiffReports(from, to Report) ReportDiff {
 			diff.Summary.Unchanged++
 		}
 	}
+	completed := completedTools(to.Tools)
+	diff.Unverified = []Finding{}
+	changed := map[string]bool{}
+	if to.ChangedOnly != nil {
+		for _, file := range to.ChangedOnly.Files {
+			changed[normalizeRelPath(file)] = true
+		}
+	}
 	for fp, f := range fromSet {
 		if _, ok := toSet[fp]; ok {
+			continue
+		}
+		if !completed[f.Tool] || (to.ChangedOnly != nil && f.File != "" && !changed[normalizeRelPath(f.File)]) {
+			diff.Unverified = append(diff.Unverified, f)
+			diff.Summary.Unverified++
 			continue
 		}
 		diff.Fixed = append(diff.Fixed, f)
@@ -134,6 +149,7 @@ func DiffReports(from, to Report) ReportDiff {
 	}
 	sortFindings(diff.New)
 	sortFindings(diff.Fixed)
+	sortFindings(diff.Unverified)
 	sort.SliceStable(diff.Changed, func(i, j int) bool {
 		a, b := diff.Changed[i], diff.Changed[j]
 		if a.Tool != b.Tool {

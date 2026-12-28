@@ -157,7 +157,7 @@ func TestFingerprintsAndBaseline(t *testing.T) {
 		t.Errorf("text missing [new] marker:\n%s", Text(third))
 	}
 
-	// Only a new medium finding (below high): exit 0, fixed counted for the removed baseline entry.
+	// The legacy scanner "gone" did not run, so its finding remains unverified.
 	legacy := first
 	legacy.Findings = []Finding{
 		{Tool: "agent-preflight", RuleID: "mcp/plaintext-secret", Title: "Literal secret", Severity: "high", Message: "literal secret in env", File: "app/.mcp.json"},
@@ -175,7 +175,7 @@ func TestFingerprintsAndBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	bd = fourth.Baseline
-	if bd.BaselineFindings != 2 || bd.New != 5 || bd.Existing != 1 || bd.Fixed != 1 || bd.NewMaxSeverity != "critical" {
+	if bd.BaselineFindings != 2 || bd.New != 5 || bd.Existing != 1 || bd.Fixed != 0 || bd.Unverified != 1 || bd.NewMaxSeverity != "critical" {
 		t.Errorf("legacy baseline diff = %+v", bd)
 	}
 	// Only a new medium finding (below high) plus one existing high: exit 0.
@@ -184,7 +184,7 @@ func TestFingerprintsAndBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fifth.Baseline.New != 1 || fifth.Baseline.Existing != 1 || fifth.Baseline.Fixed != 1 || fifth.Baseline.NewMaxSeverity != "medium" || fifth.Summary.ExitCode != 0 {
+	if fifth.Baseline.New != 1 || fifth.Baseline.Existing != 1 || fifth.Baseline.Fixed != 0 || fifth.Baseline.Unverified != 1 || fifth.Baseline.NewMaxSeverity != "medium" || fifth.Summary.ExitCode != 0 {
 		t.Errorf("agent-preflight-only baseline: %+v exit=%d", fifth.Baseline, fifth.Summary.ExitCode)
 	}
 

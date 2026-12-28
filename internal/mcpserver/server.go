@@ -717,7 +717,7 @@ func (s *Server) toolDefs() []ToolDef {
 					"type":        "string",
 					"description": "Directory to scan, relative to the workspace (default \".\" for the workspace root).",
 				},
-				"fail_on": enumProp("Exit 2 when findings reach this severity. Default high. Use 'new' to fail only on new findings (requires baseline, same floor as high).", "critical", "high", "medium", "low", "info", "none", "new"),
+				"fail_on": enumProp("Exit 2 when findings reach this severity. Use 'new' with a baseline to preserve policy thresholds (default high).", "critical", "high", "medium", "low", "info", "none", "new"),
 				"format":  enumProp("Report format. Default json (parsed into structuredContent.report).", "json", "text", "sarif"),
 				"tools": map[string]any{
 					"type":        "array",
@@ -1177,7 +1177,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		if strings.TrimSpace(args.Baseline) == "" {
 			return errorResult(toolName, "fail_on new requires baseline")
 		}
-		args.FailOn = "high"
+		args.FailOn = ""
 	} else if strings.TrimSpace(args.FailOn) != "" {
 		if _, err := scan.ValidateFailOn(args.FailOn); err != nil {
 			return errorResult(toolName, err.Error())

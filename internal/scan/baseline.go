@@ -186,6 +186,15 @@ func GitChangedFiles(root, since string) ([]string, error) {
 
 const maxChangedFilesListed = 500
 
+// Missing, unselected and failed scanners provide no evidence of resolution.
+func completedTools(results []ToolResult) map[string]bool {
+	completed := make(map[string]bool, len(results))
+	for _, tr := range results {
+		completed[tr.Name] = tr.Status == StatusRan || tr.Status == StatusNoTargets
+	}
+	return completed
+}
+
 // applyBaseline classifies findings against the baseline fingerprint set and
 // returns the baseline diff statistics. Fixed counts only baseline fingerprints
 // whose originating tool ran successfully. Missing or failed tools leave their
@@ -196,12 +205,7 @@ func applyBaseline(findings []Finding, snapshot BaselineSnapshot, currentAll []F
 		present[f.Fingerprint] = true
 	}
 	bd := &BaselineDiff{BaselineFindings: snapshot.Count, NewMaxSeverity: "none"}
-	comparable := map[string]bool{}
-	for _, tr := range toolResults {
-		if tr.Status == StatusRan || tr.Status == StatusNoTargets {
-			comparable[tr.Name] = true
-		}
-	}
+	comparable := completedTools(toolResults)
 	baseline := snapshot.Findings
 	for i := range findings {
 		fp := findings[i].Fingerprint
@@ -238,17 +242,7 @@ func applyBaseline(findings []Finding, snapshot BaselineSnapshot, currentAll []F
 			if present[fp] {
 				continue
 			}
-			// Unknown legacy tools retain the historical fixed-finding behavior.
-			// Findings from the known managed scanners require fresh comparable
-			// coverage before they can be called fixed.
-			known := false
-			for _, name := range DefaultTools {
-				if tool == name {
-					known = true
-					break
-				}
-			}
-			if comparable[tool] || !known {
+			if comparable[tool] {
 				bd.Fixed++
 			} else {
 				bd.Unverified++

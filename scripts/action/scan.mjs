@@ -18,7 +18,6 @@ const workspace = env.GITHUB_WORKSPACE || process.cwd();
 const inputPath = (env.INPUT_PATH || ".").trim();
 const version = (env.INPUT_VERSION || "").trim().replace(/^v/, "");
 const bundleDirInput = (env.INPUT_BUNDLE_DIR || "").trim();
-const failOn = (env.INPUT_FAIL_ON || "high").trim();
 const tools = (env.INPUT_TOOLS || "").trim();
 const sarifRel = (env.INPUT_SARIF_FILE || "agentsec.sarif").trim();
 const reportRel = (env.INPUT_REPORT_FILE || "agentsec-report.json").trim();
@@ -552,6 +551,9 @@ async function main() {
   setOutput("report-written", reportWritten ? "true" : "false");
   setOutput("baseline-used", baselinePath ? "true" : "false");
   const report = readReport(reportPath);
+  const baselineReady = [0, 2].includes(exitCode) && report?.schema === "agentsec.report/v1" &&
+    !report.changed_only && report.summary?.tools_missing === 0 && report.summary.tools_error === 0;
+  setOutput("baseline-ready", baselineReady ? "true" : "false");
   const markdown = buildSummaryMarkdown(report, exitCode, { baselineSource });
   if (env.GITHUB_STEP_SUMMARY && report) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, markdown + "\n");
   await postPrComment(markdown);

@@ -14,6 +14,8 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- `baseline compare --json` returns a report diff. CLI and web comparisons distinguish unverified findings from fixes. An incomplete scan cannot overwrite the stored baseline or publish a replacement baseline artifact.
+
 - GitHub Action `fail-on: auto` and `new` now preserve policy severity thresholds instead of always overriding them with `high`; explicit severity inputs still override policy.
 - Baseline findings are marked `unverified`, not `fixed`, when their originating scanner is missing or failed. Added `--require-all` to the CLI and `require_all` to MCP; the Action defaults to `require-all: true`.
 - Bundled self-test data is discovered through Homebrew's symlinked executables in the versioned Cellar, with a regression test for that layout.
