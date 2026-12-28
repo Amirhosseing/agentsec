@@ -94,7 +94,56 @@ jobs:
           agentsec doctor --require-all
 
   scoop:
-    name: scoop install manifest (windows-latest)
+    name: scoop install source candidate (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - name: Build a temporary candidate ZIP and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OS=windows ARCH=amd64 VERSION=ci COMMIT="${GITHUB_SHA::8}" DATE=2026-01-01T00:00:00Z
+          bash scripts/build-release.sh
+          bash scripts/bundle-tools.sh --os windows --arch amd64 --agentsec dist/bundle/agentsec.exe --bundle-dir dist/bundle
+          mv dist/bundle dist/agentsec_ci_windows_amd64
+          python3 -c 'import shutil; shutil.make_archive("agentsec_ci_windows_amd64", "zip", "dist", "agentsec_ci_windows_amd64")'
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          archive=pathlib.Path("agentsec_ci_windows_amd64.zip").resolve()
+          doc=json.load(open("bucket/agentsec.json",encoding="utf-8"))
+          doc["version"]="ci"
+          entry=doc["architecture"]["64bit"]
+          entry.update(url=archive.as_uri(),hash=hashlib.sha256(archive.read_bytes()).hexdigest(),extract_dir="agentsec_ci_windows_amd64")
+          pathlib.Path("bucket/agentsec-candidate.json").write_text(json.dumps(doc,indent=2)+"\n",encoding="utf-8")
+          PY
+      - name: Install Scoop if missing
+        shell: powershell
+        run: |
+          if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+            Invoke-RestMethod get.scoop.sh | Invoke-Expression
+          }
+          $shims = Join-Path $HOME "scoop\shims"
+          if (-not (Test-Path $shims)) { throw "Scoop shim directory is missing: $shims" }
+          Add-Content $env:GITHUB_PATH $shims
+          $env:PATH = "$shims;$env:PATH"
+          scoop --version
+      - name: Install AgentSec from the manifest
+        shell: powershell
+        run: |
+          $manifest = (Resolve-Path "bucket/agentsec-candidate.json").Path
+          scoop install $manifest
+          if ($LASTEXITCODE -ne 0) { throw "Scoop installation failed with exit code $LASTEXITCODE" }
+          agentsec version
+          agentsec tools
+
+  scoop-release:
+    name: scoop install published release (windows-latest)
+    # Runs after release automation refreshes the manifest with real checksums.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -110,11 +159,11 @@ jobs:
           Add-Content $env:GITHUB_PATH $shims
           $env:PATH = "$shims;$env:PATH"
           scoop --version
-      - name: Install AgentSec from the manifest
+      - name: Install AgentSec from the published manifest
         shell: powershell
         run: |
           $manifest = (Resolve-Path "bucket/agentsec.json").Path
           scoop install $manifest
           if ($LASTEXITCODE -ne 0) { throw "Scoop installation failed with exit code $LASTEXITCODE" }
           agentsec version
-          agentsec tools
+          agentsec doctor --require-all
