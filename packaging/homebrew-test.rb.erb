@@ -11,6 +11,7 @@ class AgentsecTest < Formula
   def install
     # bundle-tools creates one top-level directory, which Homebrew strips.
     %w[agentsec mcpmap aig agentir trustgate preflight-detect agent-preflight preflight agent-catalog].each do |tool|
+      chmod 0755, tool
       bin.install tool => tool
     end
     # Homebrew links executables but leaves this directory in the Cellar;
