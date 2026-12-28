@@ -10,6 +10,8 @@ class AgentsecTest < Formula
 
   def install
     # bundle-tools creates one top-level directory, which Homebrew strips.
+    # Stage data before creating links, so every path exists during install.
+    libexec.install "share"
     %w[agentsec mcpmap aig agentir trustgate preflight-detect agent-preflight preflight agent-catalog].each do |tool|
       chmod 0755, tool
       bin.install tool => tool
@@ -17,7 +19,6 @@ class AgentsecTest < Formula
     # Homebrew links executables but leaves this directory in the Cellar;
     # toolset.DataDir follows executable symlinks to locate these fixtures.
     bin.install_symlink libexec/"share" => "share"
-    libexec.install "share"
   end
 
   test do
