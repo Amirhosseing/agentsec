@@ -40,6 +40,7 @@ Flags:
   --annotations           emit GitHub Actions ::error / ::warning workflow commands for findings
   --no-annotations        disable annotations even when GITHUB_ACTIONS=true
   --tools A,B             restrict scanners (default: all five)
+  --require-all           fail when any selected scanner is missing (recommended for CI)
   --repo OWNER/REPO       trustgate repository identity (default: derived from .git/config origin)
   --trustgate-context FILE  trustgate context JSON (branches, environments)
   --timeout DUR           per-scanner timeout (default 2m)
@@ -62,6 +63,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	baselinePath := ""
 	baselineTTL := ""
 	changedOnly := false
+	requireAll := false
 	since := ""
 	annotations := false
 	noAnnotations := false
@@ -132,6 +134,8 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 				return 1
 			}
 			baselinePath = val
+		case "--require-all":
+			requireAll = true
 		case "--changed-only":
 			changedOnly = true
 		case "--since":
@@ -264,6 +268,7 @@ func cmdScan(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		Exec:             execFn,
 		BaselineFile:     baselinePath,
 		BaselineTTL:      baselineTTLDur,
+		RequireAll:       requireAll,
 		ChangedOnly:      changedOnly,
 		Since:            since,
 		PolicyFile:       policyPath,

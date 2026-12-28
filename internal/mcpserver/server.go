@@ -744,6 +744,10 @@ func (s *Server) toolDefs() []ToolDef {
 					"type":        "string",
 					"description": "Optional agentsec.policy/v1 YAML or JSON policy file inside the workspace: per-path thresholds, allowlisted findings (owner + expiry) and severity overrides.",
 				},
+				"require_all": map[string]any{
+					"type":        "boolean",
+					"description": "When true, any selected scanner that is missing makes the scan a setup error (exit 1).",
+				},
 				"changed_only": map[string]any{
 					"type":        "boolean",
 					"description": "When true, keep only findings in files changed in git since \"since\" (plus untracked files). The scan root must be inside a git repository.",
@@ -1158,6 +1162,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		Baseline    string   `json:"baseline"`
 		BaselineTTL string   `json:"baseline_ttl"`
 		Policy      string   `json:"policy"`
+		RequireAll  bool     `json:"require_all"`
 		ChangedOnly bool     `json:"changed_only"`
 		Since       string   `json:"since"`
 	}
@@ -1248,6 +1253,7 @@ func (s *Server) toolScan(ctx context.Context, rawArgs json.RawMessage) CallResu
 		Progress:     func(line string) { emitProgress(ctx, line) },
 		BaselineFile: baselineAbs,
 		BaselineTTL:  baselineTTL,
+		RequireAll:   args.RequireAll,
 		PolicyFile:   policyAbs,
 		ChangedOnly:  args.ChangedOnly,
 		Since:        since,

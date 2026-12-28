@@ -4,15 +4,28 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Planned
+
+- Scanner adapters, a shared application service layer, bounded parallel scanning and output limits.
+- Cross-tool finding correlation, historical reporting and remediation plans.
+- Enterprise authentication, workspace isolation and granular authorization.
+
+## [0.9.1] - 2026-12-28
+
 ### Fixed
 
+- GitHub Action `fail-on: auto` and `new` now preserve policy severity thresholds instead of always overriding them with `high`; explicit severity inputs still override policy.
+- Baseline findings are marked `unverified`, not `fixed`, when their originating scanner is missing or failed. Added `--require-all` to the CLI and `require_all` to MCP; the Action defaults to `require-all: true`.
 - Bundled self-test data is discovered through Homebrew's symlinked executables in the versioned Cellar, with a regression test for that layout.
 - Package-manager CI now installs Homebrew through a local tap, uses archive-relative binary paths and installs self-test data beside `bin/` after Homebrew strips the top-level directory, parses winget YAML without an additional Python dependency, and installs Scoop from an absolute manifest path with its shim directory preserved between steps.
 - MCP Registry publication verifies the exact returned server name and version instead of treating any successful search response as proof.
 
 ### Changed
 
-- MCP Registry `io.github.Amirhosseing/agentsec` version 0.9.0 is published; GHCR ownership annotations were verified on linux/amd64 and linux/arm64 before publication.
+- Refreshed six bundled tools: Agent Catalog 0.3.0, MCPMap 0.6.0, Agent Identity Graph 0.7.0, AgentIR 0.7.0, TrustGate 0.3.0 and Preflight Detect 0.5.0. Agent Preflight 1.0.1 and Preflight 0.5.1 remain pinned. All 30 release archive digests and the three source archive digests were verified.
+- Added `scripts/update-tools.py` and a scheduled workflow that opens reviewed, bundle-tested lockfile update PRs.
+- Release workflows now publish archives first, build and verify the container second, then publish to MCP Registry. Image ownership annotations are checked on both supported architectures.
+- Homebrew CI tests the published archive and a separately generated source-candidate archive; it no longer patches the Cellar after installation.
 
 ### Planned
 
@@ -327,7 +340,8 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.8.0
 [0.7.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.7.0

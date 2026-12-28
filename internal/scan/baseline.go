@@ -43,6 +43,7 @@ type BaselineDiff struct {
 	New              int    `json:"new"`
 	Existing         int    `json:"existing"`
 	Fixed            int    `json:"fixed"`
+	Unverified       int    `json:"unverified,omitempty"`
 	NewCritical      int    `json:"new_critical"`
 	NewHigh          int    `json:"new_high"`
 	NewMedium        int    `json:"new_medium"`
@@ -65,31 +66,57 @@ type BaselineReportMeta struct {
 	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
+// BaselineSnapshot is the comparable portion of a previous report. Tool
+// ownership lets the differ distinguish resolved findings from tools that did
+// not run during the current scan.
+type BaselineSnapshot struct {
+	Findings map[string]bool
+	ByTool   map[string]map[string]bool
+	Count    int
+}
+
 // LoadBaseline reads a previous agentsec.report/v1 JSON report and returns the
 // set of finding fingerprints it contains plus its finding count. Reports
 // written before fingerprints existed are supported: missing fingerprints are
 // derived from the stored finding fields.
 func LoadBaseline(path string) (map[string]bool, int, error) {
+	snapshot, err := LoadBaselineSnapshot(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return snapshot.Findings, snapshot.Count, nil
+}
+
+// LoadBaselineSnapshot loads a baseline while retaining tool ownership.
+func LoadBaselineSnapshot(path string) (BaselineSnapshot, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, 0, fmt.Errorf("baseline %q: %v", path, err)
+		return BaselineSnapshot{}, fmt.Errorf("baseline %q: %v", path, err)
 	}
 	var doc struct {
 		Schema   string    `json:"schema"`
 		Findings []Finding `json:"findings"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, 0, fmt.Errorf("baseline %q is not valid JSON: %v", path, err)
+		return BaselineSnapshot{}, fmt.Errorf("baseline %q is not valid JSON: %v", path, err)
 	}
 	if doc.Schema != Schema {
-		return nil, 0, fmt.Errorf("baseline %q has schema %q, want %q", path, doc.Schema, Schema)
+		return BaselineSnapshot{}, fmt.Errorf("baseline %q has schema %q, want %q", path, doc.Schema, Schema)
 	}
 	ensureFingerprints(doc.Findings)
-	set := make(map[string]bool, len(doc.Findings))
-	for _, f := range doc.Findings {
-		set[f.Fingerprint] = true
+	snapshot := BaselineSnapshot{
+		Findings: make(map[string]bool, len(doc.Findings)),
+		ByTool:   map[string]map[string]bool{},
+		Count:    len(doc.Findings),
 	}
-	return set, len(doc.Findings), nil
+	for _, f := range doc.Findings {
+		snapshot.Findings[f.Fingerprint] = true
+		if snapshot.ByTool[f.Tool] == nil {
+			snapshot.ByTool[f.Tool] = map[string]bool{}
+		}
+		snapshot.ByTool[f.Tool][f.Fingerprint] = true
+	}
+	return snapshot, nil
 }
 
 // GitChangedFiles lists files changed since the given commit/ref (including
@@ -160,14 +187,22 @@ func GitChangedFiles(root, since string) ([]string, error) {
 const maxChangedFilesListed = 500
 
 // applyBaseline classifies findings against the baseline fingerprint set and
-// returns the baseline diff statistics. Fixed counts baseline fingerprints no
-// longer present in current (the full, pre-filter scan result).
-func applyBaseline(findings []Finding, baseline map[string]bool, baselineCount int, currentAll []Finding) *BaselineDiff {
+// returns the baseline diff statistics. Fixed counts only baseline fingerprints
+// whose originating tool ran successfully. Missing or failed tools leave their
+// previous findings unverified rather than incorrectly reporting them fixed.
+func applyBaseline(findings []Finding, snapshot BaselineSnapshot, currentAll []Finding, toolResults []ToolResult) *BaselineDiff {
 	present := make(map[string]bool, len(currentAll))
 	for _, f := range currentAll {
 		present[f.Fingerprint] = true
 	}
-	bd := &BaselineDiff{BaselineFindings: baselineCount, NewMaxSeverity: "none"}
+	bd := &BaselineDiff{BaselineFindings: snapshot.Count, NewMaxSeverity: "none"}
+	comparable := map[string]bool{}
+	for _, tr := range toolResults {
+		if tr.Status == StatusRan || tr.Status == StatusNoTargets {
+			comparable[tr.Name] = true
+		}
+	}
+	baseline := snapshot.Findings
 	for i := range findings {
 		fp := findings[i].Fingerprint
 		if baseline[fp] {
@@ -198,9 +233,26 @@ func applyBaseline(findings []Finding, baseline map[string]bool, baselineCount i
 			bd.NewMaxSeverity = findings[i].Severity
 		}
 	}
-	for fp := range baseline {
-		if !present[fp] {
-			bd.Fixed++
+	for tool, fingerprints := range snapshot.ByTool {
+		for fp := range fingerprints {
+			if present[fp] {
+				continue
+			}
+			// Unknown legacy tools retain the historical fixed-finding behavior.
+			// Findings from the known managed scanners require fresh comparable
+			// coverage before they can be called fixed.
+			known := false
+			for _, name := range DefaultTools {
+				if tool == name {
+					known = true
+					break
+				}
+			}
+			if comparable[tool] || !known {
+				bd.Fixed++
+			} else {
+				bd.Unverified++
+			}
 		}
 	}
 	return bd

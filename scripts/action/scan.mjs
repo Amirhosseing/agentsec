@@ -26,6 +26,7 @@ const baselineRel = (env.INPUT_BASELINE_FILE || "").trim();
 const baselineArtifact = (env.INPUT_BASELINE_ARTIFACT || "agentsec-baseline").trim() || "agentsec-baseline";
 const baselineTtl = (env.INPUT_BASELINE_TTL || "").trim();
 const changedOnly = String(env.INPUT_CHANGED_ONLY ?? "false").trim().toLowerCase() === "true";
+const requireAll = String(env.INPUT_REQUIRE_ALL ?? "true").trim().toLowerCase() !== "false";
 const changedSince = (env.INPUT_CHANGED_SINCE || "").trim();
 const policyRel = (env.INPUT_POLICY_FILE || "").trim();
 const annotations = String(env.INPUT_ANNOTATIONS ?? "true").trim().toLowerCase() !== "false";
@@ -237,7 +238,7 @@ function buildSummaryMarkdown(report, exitCode, meta = {}) {
   if (report.baseline) {
     const b = report.baseline;
     let baselineLine =
-      `Baseline: **${b.new} new**, ${b.existing} existing, ${b.fixed} fixed (baseline had ${b.baseline_findings} findings; new max severity: ${b.new_max_severity}).`;
+      `Baseline: **${b.new} new**, ${b.existing} existing, ${b.fixed} fixed, ${b.unverified || 0} unverified (baseline had ${b.baseline_findings} findings; new max severity: ${b.new_max_severity}).`;
     if (meta.baselineSource) baselineLine += ` Source: ${meta.baselineSource}.`;
     lines.push("", baselineLine);
   }
@@ -490,9 +491,10 @@ async function main() {
   if (!failOnAllowed.includes(failOnInput)) {
     throw new Error(`invalid fail-on ${JSON.stringify(failOnInput)} (use auto, new, critical, high, medium, low, info or none)`);
   }
-  // "auto" and "new" both use high as the severity floor; they differ only in
-  // whether a baseline artifact is fetched (auto: on pull requests only).
-  const failOn = failOnInput === "auto" || failOnInput === "new" ? "high" : failOnInput;
+  // Automatic baseline selection must not bypass policy severity thresholds.
+  // An explicit user-supplied severity remains an override in the Go engine.
+  const isAutomaticThreshold = failOnInput === "auto" || failOnInput === "new";
+  const failOn = isAutomaticThreshold ? "" : failOnInput;
 
   // Resolve the baseline: an explicit file, or the baseline artifact for pull
   // requests when fail-on is auto/new or baseline-file is "auto".
@@ -514,7 +516,7 @@ async function main() {
     throw new Error(`baseline-file ${baselineRel} does not exist`);
   }
   if ((failOnInput === "auto" || failOnInput === "new") && !baselinePath) {
-    log(`::notice::agentsec: no baseline available, so every finding is treated as new and fail-on resolves to ${failOn}`);
+    log(`::notice::agentsec: no baseline available, so every finding is treated as new; the policy threshold or built-in high floor applies`);
   }
 
   const bin = await ensureBundle();
@@ -523,7 +525,9 @@ async function main() {
   const reportPath = path.resolve(workspace, reportRel);
   fs.mkdirSync(path.dirname(sarifPath), { recursive: true });
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
-  const args = ["scan", inputPath, "--format", "json", "--output", reportPath, "--sarif-output", sarifPath, "--fail-on", failOn];
+  const args = ["scan", inputPath, "--format", "json", "--output", reportPath, "--sarif-output", sarifPath];
+  if (failOn) args.push("--fail-on", failOn);
+  if (requireAll) args.push("--require-all");
   if (tools) args.push("--tools", tools);
   if (policyRel) args.push("--policy", path.resolve(workspace, policyRel));
   if (baselinePath) args.push("--baseline", baselinePath);
@@ -558,7 +562,9 @@ async function main() {
       /* best effort */
     }
   }
-  log(`AgentSec scan finished with exit code ${exitCode} (0 clean, 2 findings at/above ${failOn}${baselinePath ? " vs baseline" : ""}, 1 scanner error)`);
+  const reportSummary = report && report.summary ? report.summary : {};
+  const effectiveFailOn = reportSummary.fail_on || (failOn || "high");
+  log(`AgentSec scan finished with exit code ${exitCode} (0 clean, 2 findings at/above ${effectiveFailOn}${baselinePath ? " vs baseline" : ""}, 1 scanner error)`);
   process.exit(exitCode);
 }
 

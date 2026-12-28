@@ -34,8 +34,8 @@ func Text(r Report) string {
 	}
 	if r.Baseline != nil {
 		bd := r.Baseline
-		fmt.Fprintf(&b, "\nbaseline: %d baseline finding(s) · new %d (critical %d, high %d, medium %d, low %d, info %d; max %s) · existing %d · fixed %d\n",
-			bd.BaselineFindings, bd.New, bd.NewCritical, bd.NewHigh, bd.NewMedium, bd.NewLow, bd.NewInfo, bd.NewMaxSeverity, bd.Existing, bd.Fixed)
+		fmt.Fprintf(&b, "\nbaseline: %d baseline finding(s) · new %d (critical %d, high %d, medium %d, low %d, info %d; max %s) · existing %d · fixed %d · unverified %d\n",
+			bd.BaselineFindings, bd.New, bd.NewCritical, bd.NewHigh, bd.NewMedium, bd.NewLow, bd.NewInfo, bd.NewMaxSeverity, bd.Existing, bd.Fixed, bd.Unverified)
 	}
 	if r.Policy != nil {
 		pi := r.Policy
@@ -101,6 +101,8 @@ func Text(r Report) string {
 	case 1:
 		if s.ToolsError > 0 {
 			fmt.Fprintln(&b, "exit code: 1 (one or more scanners failed)")
+		} else if s.ToolsMissing > 0 {
+			fmt.Fprintln(&b, "exit code: 1 (one or more required scanners are missing)")
 		} else {
 			fmt.Fprintln(&b, "exit code: 1 (no scan tools available)")
 		}
@@ -116,7 +118,7 @@ func OneLine(r Report) string {
 	line := fmt.Sprintf("agentsec scan: %d findings (critical %d, high %d, medium %d, low %d, info %d), max severity %s, exit %d",
 		s.Findings, s.Critical, s.High, s.Medium, s.Low, s.Info, s.MaxSeverity, s.ExitCode)
 	if r.Baseline != nil {
-		line += fmt.Sprintf("; baseline: %d new, %d existing, %d fixed", r.Baseline.New, r.Baseline.Existing, r.Baseline.Fixed)
+		line += fmt.Sprintf("; baseline: %d new, %d existing, %d fixed, %d unverified", r.Baseline.New, r.Baseline.Existing, r.Baseline.Fixed, r.Baseline.Unverified)
 	}
 	if r.ChangedOnly != nil {
 		line += fmt.Sprintf("; changed-only since %s (%d file(s))", r.ChangedOnly.Since, len(r.ChangedOnly.Files))

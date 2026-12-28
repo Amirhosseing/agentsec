@@ -334,7 +334,29 @@ def main():
             fail("run6 should still annotate failing findings")
         print("   ok: policy file -> %d findings allowed, exit 2 from remaining findings, policy summary + annotations" % suppressed)
 
-        print("\naction-test: PASS (6 scenarios)")
+        # 7) Automatic fail-on must preserve policy severity precedence.
+        # The first scenario contains medium findings plus waived high findings.
+        with open(os.path.join(policy_dir, "policy.yml"), "w", encoding="utf-8") as fh:
+            fh.write(
+                "version: agentsec.policy/v1\n"
+                "fail_on: medium\n"
+                "rules:\n"
+                "  - id: allow-high-demo\n"
+                "    owner: security@example.com\n"
+                "    expires: 2030-01-01\n"
+                "    reason: synthetic policy precedence fixture\n"
+                "    tool: aig\n"
+            )
+        proc, outputs, _ = run_action("run7", {"INPUT_FAIL_ON": "auto", "INPUT_POLICY_FILE": "repo/.agentsec/policy.yml"})
+        report7 = json.load(open(os.path.join(work, "agentsec-report.json"), encoding="utf-8"))
+        summary7 = report7.get("summary") or {}
+        if summary7.get("fail_on") != "medium" or summary7.get("failing", 0) < 1 or proc.returncode != 2:
+            fail("run7 policy precedence: exit=%d summary=%s" % (proc.returncode, summary7))
+        if outputs.get("exit-code") != "2":
+            fail("run7 outputs = %s" % outputs)
+        print("   ok: fail-on auto preserves policy medium threshold (waived high, remaining medium -> exit 2)")
+
+        print("\naction-test: PASS (7 scenarios)")
     finally:
         server.shutdown()
         shutil.rmtree(work, ignore_errors=True)

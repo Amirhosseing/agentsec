@@ -8,9 +8,9 @@ name: package managers
 on:
   push:
     branches: [main]
-    paths: ["Formula/**", "bucket/**", "packaging/**", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
+    paths: ["Formula/**", "bucket/**", "packaging/**", "cmd/**", "internal/**", "scripts/bundle-tools.sh", "scripts/build-release.sh", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
   pull_request:
-    paths: ["Formula/**", "bucket/**", "packaging/**", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
+    paths: ["Formula/**", "bucket/**", "packaging/**", "cmd/**", "internal/**", "scripts/bundle-tools.sh", "scripts/build-release.sh", "scripts/update_packaging.py", ".github/workflows/package-managers.yml"]
   schedule:
     - cron: "19 4 * * 2"
   workflow_dispatch:
@@ -42,42 +42,56 @@ jobs:
           python3 -c 'import json,sys,os; os.environ.setdefault("PYTHONIOENCODING","utf-8"); d=json.load(open("server.json",encoding="utf-8")); print("mcp server:", d["name"], d["version"], d["packages"][0]["identifier"])'
 
   brew:
-    name: brew install formula (macos-15-intel)
+    name: brew install published release (macos-15-intel)
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-      - name: Build the launcher and verified tool bundle from this checkout
+      - name: Install the release archive through a local tap
         run: |
           set -euo pipefail
-          go build -trimpath -ldflags "-s -w -X github.com/Amirhosseing/agentsec/internal/version.Version=ci" -o dist/agentsec ./cmd/agentsec
-          bash scripts/bundle-tools.sh --os darwin --arch amd64 --agentsec dist/agentsec --bundle-dir dist/bundle
-      - name: Install AgentSec through a local tap
-        run: |
-          set -euo pipefail
-          # Homebrew no longer accepts arbitrary formula paths outside taps.
-          # Use a temporary tap rather than disabling that trust boundary.
+          # Homebrew requires formulae to be installed through a tap. Test the
+          # immutable published archive exactly as an end user receives it.
           tap_dir="$(brew --repository ci/agentsec)"
           mkdir -p "$tap_dir/Formula"
           cp Formula/agentsec.rb "$tap_dir/Formula/agentsec.rb"
           brew install --formula ci/agentsec/agentsec
           agentsec version
-          test "$(agentsec version | head -n1)" != ""
-          # The published release correctly contains the previous 0.9.0
-          # launcher. Stage the current source-built bundle in the Cellar as
-          # well, so this job tests new launcher/package-layout changes too.
-          bundle="$(brew --cellar agentsec)/$(brew list --versions agentsec | awk '{print $2}')"
-          mkdir -p "$bundle/libexec/bin"
-          find dist/bundle -maxdepth 1 -type f -exec cp {} "$bundle/libexec/bin/" \;
-          cp -R dist/bundle/share "$bundle/libexec/share"
           test -L /usr/local/bin/agentsec
-          agentsec version | grep -q 'agentsec ci'
-          agentsec doctor --require-all
+          agentsec tools
+          agentsec scan . --tools agent-preflight --require-all --fail-on none
       - name: Audit the formula through the local tap
         run: brew audit --formula ci/agentsec/agentsec || true
+
+  brew-candidate:
+    name: brew install source candidate (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - name: Build a temporary candidate archive and formula
+        run: |
+          set -euo pipefail
+          export VERSION=ci COMMIT="${GITHUB_SHA::8}" DATE=2026-01-01T00:00:00Z
+          bash scripts/build-release.sh
+          bash scripts/bundle-tools.sh --os darwin --arch amd64 --agentsec dist/bundle/agentsec --bundle-dir dist/bundle
+          archive=agentsec_ci_darwin_amd64.tar.gz
+          tar -czf "$archive" -C dist bundle
+      - name: Install the candidate through a temporary local tap
+        env:
+          ARCHIVE: agentsec_ci_darwin_amd64.tar.gz
+        run: |
+          set -euo pipefail
+          export SHA256="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
+          tap_dir="$(brew --repository ci/agentsec-test)"
+          mkdir -p "$tap_dir/Formula"
+          ruby -rerb -e 'puts ERB.new(File.read("packaging/homebrew-test.rb.erb")).result_with_hash(url: "file://" + File.expand_path(ENV.fetch("ARCHIVE")), sha256: ENV.fetch("SHA256"))' > "$tap_dir/Formula/agentsec-test.rb"
+          brew install --formula ci/agentsec-test/agentsec-test
+          test "$(agentsec version | head -n1)" != ""
+          agentsec doctor --require-all
 
   scoop:
     name: scoop install manifest (windows-latest)

@@ -188,6 +188,42 @@ func TestFingerprintsAndBaseline(t *testing.T) {
 		t.Errorf("agent-preflight-only baseline: %+v exit=%d", fifth.Baseline, fifth.Summary.ExitCode)
 	}
 
+	// A missing tool is unknown coverage, not evidence that its findings were fixed.
+	// Scope this baseline to agent-preflight + trustgate, matching the two
+	// scanners requested below; unrelated scanners are intentionally unverified.
+	scopedBaseline := first
+	scopedBaseline.Findings = []Finding{}
+	for _, f := range first.Findings {
+		if f.Tool == "agent-preflight" || f.Tool == "trustgate" {
+			scopedBaseline.Findings = append(scopedBaseline.Findings, f)
+		}
+	}
+	scopedPath := filepath.Join(outDir, "scoped.json")
+	writeJSONFile(t, scopedPath, scopedBaseline)
+	fake.missing = map[string]bool{"agent-preflight": true}
+	opts = baseOpts(root, fake)
+	opts.BaselineFile = scopedPath
+	opts.Tools = []string{"agent-preflight", "trustgate"}
+	missing, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing.Baseline == nil || missing.Baseline.Fixed != 0 || missing.Baseline.Unverified != 2 {
+		t.Errorf("missing-tool baseline = %+v, want fixed=0 unverified=2", missing.Baseline)
+	}
+	if missing.Summary.ExitCode != 0 {
+		t.Errorf("partial scan remains non-strict by default: %+v", missing.Summary)
+	}
+	opts.RequireAll = true
+	strict, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strict.Summary.ExitCode != 1 || strict.Baseline.Unverified != 2 || strict.Baseline.Fixed != 0 {
+		t.Errorf("require-all missing tool: summary=%+v baseline=%+v", strict.Summary, strict.Baseline)
+	}
+	fake.missing = nil
+
 	// Invalid baselines fail before scanning.
 	for _, tc := range []struct {
 		name    string

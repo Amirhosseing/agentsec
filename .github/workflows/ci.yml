@@ -91,7 +91,7 @@ jobs:
           OS="$(go env GOOS)"
           ARCH="$(go env GOARCH)"
           export OS ARCH
-          export VERSION="0.9.0" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
+          export VERSION="0.9.1" COMMIT="$(git rev-parse --short HEAD)" DATE="2026-01-01T00:00:00Z"
           bash scripts/build-release.sh
           bash scripts/bundle-tools.sh --os "$OS" --arch "$ARCH" --bundle-dir dist/bundle
           EXT=""
