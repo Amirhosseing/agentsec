@@ -39,6 +39,11 @@ jobs:
           python3 -c 'import json; d=json.load(open("bucket/agentsec.json", encoding="utf-8")); print("scoop version", d["version"], "binaries", len(d["bin"]))'
           ruby -ryaml -e 'docs=Dir["packaging/winget/*.yaml"].map { |p| YAML.safe_load_file(p, permitted_classes: [], aliases: false) }; puts "winget manifests: #{docs.map { |d| d["PackageIdentifier"] }.join(", ")}"'
           python3 -m py_compile scripts/update_packaging.py
+          version=$(python3 -c 'import json; print(json.load(open("bucket/agentsec.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          curl -fsSL --retry 3 "https://github.com/Amirhosseing/agentsec/releases/download/v$version/checksums.txt" -o "$RUNNER_TEMP/checksums.txt"
+          python3 scripts/update_packaging.py --version "$version" --checksums "$RUNNER_TEMP/checksums.txt"
+          git diff --exit-code -- Formula bucket packaging/winget
           python3 -c 'import json,sys,os; os.environ.setdefault("PYTHONIOENCODING","utf-8"); d=json.load(open("server.json",encoding="utf-8")); print("mcp server:", d["name"], d["version"], d["packages"][0]["identifier"])'
 
   brew:
@@ -59,9 +64,9 @@ jobs:
           cp Formula/agentsec.rb "$tap_dir/Formula/agentsec.rb"
           brew install --formula ci/agentsec/agentsec
           agentsec version
-          test -L /usr/local/bin/agentsec
+          test -L "$(brew --prefix)/bin/agentsec"
           agentsec tools
-          agentsec scan . --tools agent-preflight --require-all --fail-on none
+          agentsec doctor --require-all
       - name: Audit the formula through the local tap
         run: brew audit --formula ci/agentsec/agentsec || true
 
@@ -77,8 +82,10 @@ jobs:
       - name: Build a temporary candidate archive and formula
         run: |
           set -euo pipefail
-          export VERSION=ci COMMIT="${GITHUB_SHA::8}" DATE=2026-01-01T00:00:00Z
+          export OS=darwin ARCH=amd64 VERSION=ci COMMIT="${GITHUB_SHA::8}" DATE=2026-01-01T00:00:00Z
           bash scripts/build-release.sh
+          file dist/bundle/agentsec | grep 'Mach-O.*x86_64'
+          dist/bundle/agentsec version | grep -F 'agentsec ci '
           bash scripts/bundle-tools.sh --os darwin --arch amd64 --bundle-dir dist/bundle
           archive=agentsec_ci_darwin_amd64.tar.gz
           tar -czf "$archive" -C dist bundle
@@ -87,12 +94,22 @@ jobs:
           ARCHIVE: agentsec_ci_darwin_amd64.tar.gz
         run: |
           set -euo pipefail
-          export SHA256="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
-          tap_dir="$(brew --repository ci/agentsec-test)"
+          tap_dir="$(brew --repository ci/agentsec)"
           mkdir -p "$tap_dir/Formula"
-          ruby -rerb -e 'puts ERB.new(File.read("packaging/homebrew-test.rb.erb")).result_with_hash(url: "file://" + File.expand_path(ENV.fetch("ARCHIVE")), sha256: ENV.fetch("SHA256"))' > "$tap_dir/Formula/agentsec-test.rb"
-          brew install --formula ci/agentsec-test/agentsec-test
-          test "$(agentsec version | head -n1)" != ""
+          python3 - "$ARCHIVE" "$tap_dir/Formula/agentsec.rb" <<'PY'
+          import hashlib, pathlib, sys
+          sys.path.insert(0, 'scripts')
+          import update_packaging as pkg
+          archive = pathlib.Path(sys.argv[1]).resolve()
+          def candidate_url(version, name):
+              return archive.as_uri()
+          pkg.release_url = candidate_url
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          sums = {pkg.archive_name('ci', os, arch): digest for os, arch in pkg.TARGETS if os != 'windows'}
+          pathlib.Path(sys.argv[2]).write_text(pkg.render_formula('ci', sums), encoding='utf-8')
+          PY
+          brew install --formula ci/agentsec/agentsec
+          agentsec version | grep -F 'agentsec ci '
           agentsec doctor --require-all
 
   scoop:

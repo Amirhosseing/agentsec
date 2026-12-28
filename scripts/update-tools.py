@@ -84,15 +84,15 @@ def main():
         changed.append(f"{key}: {old} -> {version}")
         lock = lock[:match.start(1)] + version + lock[match.end(1):]
         for placeholder, (name, digest) in replacements.items():
-            pattern = placeholder.replace("_OLD_", f"_{re.escape(old)}_").replace("-OLD.", f"-{old}.")
-            found = [line for line in digests.splitlines() if line.split()[-1] == pattern]
+            pattern = placeholder.replace("OLD", old)
+            found = [line for line in digests.splitlines() if line.split()[1:] == [pattern]]
             if len(found) != 1:
                 raise ValueError(f"expected one existing digest for {pattern}, got {len(found)}")
             digests = digests.replace(found[0], f"{digest}  {name}")
     if changed:
         LOCK.write_text(lock, encoding="utf-8", newline="\n")
         DIGESTS.write_text(digests, encoding="utf-8", newline="\n")
-        print("Updated lockfile from verified release metadata:")
+        print("Updated lockfile from upstream checksum lists:")
         print("\n".join(changed))
     else:
         print("All managed tool pins are current.")

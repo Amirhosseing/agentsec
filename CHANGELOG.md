@@ -22,7 +22,7 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 
 ### Changed
 
-- Refreshed six bundled tools: Agent Catalog 0.3.0, MCPMap 0.6.0, Agent Identity Graph 0.7.0, AgentIR 0.7.0, TrustGate 0.3.0 and Preflight Detect 0.5.0. Agent Preflight 1.0.1 and Preflight 0.5.1 remain pinned. All 30 release archive digests and the three source archive digests were verified.
+- Refreshed six bundled tools: Agent Catalog 0.3.0, MCPMap 0.6.0, Agent Identity Graph 0.7.0, AgentIR 0.7.0, TrustGate 0.3.0 and Preflight Detect 0.5.0. Agent Preflight 1.0.1 and Preflight 0.5.1 remain pinned. The pins cover 30 release archives from upstream checksum lists and three source archives.
 - Added `scripts/update-tools.py` and a scheduled workflow that opens reviewed, bundle-tested lockfile update PRs.
 - Release workflows now publish archives first, build and verify the container second, then publish to MCP Registry. Image ownership annotations are checked on both supported architectures.
 - Homebrew CI tests the published archive and a separately generated source-candidate archive; it no longer patches the Cellar after installation.

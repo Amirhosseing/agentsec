@@ -97,7 +97,7 @@ mcp-publisher publish server.json
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec"
 ```
 
-**Status:** published as `io.github.Amirhosseing/agentsec` version `0.9.1` on 2026-12-27 in [workflow run 52109416862](https://github.com/Amirhosseing/agentsec/actions/runs/52109416862). Registry search returned exactly that server name; the image's canonical ownership annotation was verified independently on both linux/amd64 and linux/arm64 before publication.
+The registry accepted `io.github.Amirhosseing/agentsec` version `0.9.0` on 2026-12-27 in [workflow run 52109416862](https://github.com/Amirhosseing/agentsec/actions/runs/52109416862). Registry search returned exactly that server name; the image's canonical ownership annotation was verified independently on both linux/amd64 and linux/arm64 before publication.
 
 **Glama:** indexes public GitHub MCP repositories automatically; [`glama.json`](../glama.json) claims maintainership for `@Amirhosseing`. **Smithery:** publishing is manual (web or `smithery mcp publish` over a remote Streamable HTTP URL or `.mcpb` bundle; Smithery's hosted proxy was retired in October 2026), so no automated listing is provided here.
 
