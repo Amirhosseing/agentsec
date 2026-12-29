@@ -15,7 +15,13 @@
 
 [Official MCP Registry record](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec) · [Official MCP SDK conformance test](scripts/mcp-sdk-test.py) · [Release verification: SBOM, checksums, cosign and provenance](docs/distribution.md#verifying-releases) · [Security scan evidence](docs/security-scans.md) · [OpenSSF Best Practices evidence](docs/openssf-best-practices.md)
 
-These are reproducible checks and discovery links, not a claim that AgentSec is vulnerability-free. Independent MCP-specific scan reports are not yet published. M8ven, Glama and PulseMCP are directories or trust indexes, not security certifications.
+These are reproducible checks and discovery links, not a claim that AgentSec is vulnerability-free. Independent MCP-specific scan reports are not yet published. M8ven, Glama, PulseMCP and MCPRush are directories or trust indexes, not security certifications.
+
+**MCPRush listing:**
+
+[![AgentSec MCP server](https://mcprush.com/badge/amirhosseing-agentsec-mcp/card.svg)](https://mcprush.com/to/amirhosseing-agentsec-mcp?ref=badge)
+
+The card reports the directory's own listing and scan status; it is not a security validation.
 
 ![AgentSec architecture: one versioned bundle, one command surface, the eight Agent Security Stack tools and the quickstart pipeline](docs/agentsec-architecture.svg)
 
