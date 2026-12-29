@@ -6,6 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/Amirhosseing/agentsec)](https://github.com/Amirhosseing/agentsec/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Go 1.27.5+](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![M8ven: continuously verified](https://m8ven.ai/badge/mcp/amirhosseing/agentsec?variant=verified)](https://m8ven.ai/mcp/amirhosseing/agentsec?s=readme)
 
 ![AgentSec architecture: one versioned bundle, one command surface, the eight Agent Security Stack tools and the quickstart pipeline](docs/agentsec-architecture.svg)
 
