@@ -59,13 +59,19 @@ Every release publishes:
 
 - `checksums.txt` — SHA-256 of every archive and SBOM (`checksums.txt` itself is covered by `checksums.txt.sigstore.json` and the provenance attestation);
 - `*.cdx.json` — a CycloneDX 1.5 SBOM per bundle archive (every bundled file with SHA-256 and size);
-- `*.sigstore.json` — keyless Sigstore (cosign) bundles for every archive, SBOM and `checksums.txt`;
+- `*.sigstore.json` — keyless Sigstore (cosign) bundles for every archive, SBOM, provenance file and `checksums.txt`;
+- `*.intoto.jsonl` — SLSA build provenance for every archive, SBOM and `checksums.txt`, also available through GitHub's attestation API;
 - GitHub build-provenance attestations for every archive, SBOM and `checksums.txt`.
 
 ```sh
 sha256sum -c checksums.txt --ignore-missing
 
 gh attestation verify agentsec_0.9.1_linux_amd64.tar.gz --repo Amirhosseing/agentsec
+
+slsa-verifier verify-artifact agentsec_0.9.1_linux_amd64.tar.gz \
+  --provenance-path agentsec_0.9.1_linux_amd64.tar.gz.intoto.jsonl \
+  --source-uri github.com/Amirhosseing/agentsec \
+  --source-tag v0.9.1
 
 cosign verify-blob \
   --bundle agentsec_0.9.1_linux_amd64.tar.gz.sigstore.json \

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.6.x | Yes (alpha) |
-| < 0.6 | No |
+| 0.9.x | Yes (alpha) |
+| < 0.9 | No |
 
 AgentSec is alpha software. Fixes are applied to the latest release and `main`.
 
@@ -13,7 +13,7 @@ AgentSec is alpha software. Fixes are applied to the latest release and `main`.
 
 Please **do not open a public issue** for security vulnerabilities.
 
-Use GitHub's private vulnerability reporting for this repository (**Security → Advisories → Report a vulnerability**). If unavailable, contact the maintainer through the GitHub profile linked in the repository sidebar.
+Use GitHub's private vulnerability reporting for this repository at **https://github.com/Amirhosseing/agentsec/security/advisories/new** (**Security → Advisories → Report a vulnerability**). If unavailable, contact the maintainer through the GitHub profile linked in the repository sidebar.
 
 Include:
 
@@ -22,7 +22,7 @@ Include:
 - Minimal reproduction using fake helper binaries, synthetic paths, synthetic agent/MCP configs and temp directories (no real inventories, configs, credentials or customer data).
 - Whether the issue affects tool resolution, passthrough/argument handling, recipe execution, `agentsec scan` aggregation/SARIF, doctor aggregation, bundle packaging, release checksums, CI, the GitHub Action, the MCP server (`agentsec mcp serve`), the web GUI/API (`agentsec web`) or the Docker image.
 
-You can expect acknowledgment within a few days and a coordinated disclosure timeline after triage.
+We aim to acknowledge reports within **5 business days** and to provide a fix or documented mitigation for confirmed critical or high findings within **30 days**, and for other confirmed findings within **90 days**. If a fix will take longer, we will agree on a coordinated disclosure timeline with the reporter.
 
 ## In scope
 
@@ -65,7 +65,7 @@ You can expect acknowledgment within a few days and a coordinated disclosure tim
 
 - Vulnerabilities in the individual tools themselves (report to that tool's repository).
 - Vulnerabilities in third-party agent runtimes (Hermes, OpenClaw, NanoClaw, Open WebUI) or their MCP clients; report those upstream.
-- Documented limitations (launcher rather than code merge; pinned versions; missing Windows arm64 bundle; policy YAML is a strict subset and waivers carry owner/expiry metadata without an approval workflow; baseline artifacts are per-repository workflow artifacts; MCP Registry and GitHub Marketplace publishing are manual steps; MCP server and web GUI are allowlisted tool surfaces with path confinement, not an OS sandbox; no ACME/automatic HTTP→HTTPS redirect/certificate reload; role tokens give named viewers/operators but no OIDC/RBAC per tool/per-user workspaces; jobs and metrics are in-memory and reset on restart; the web GUI exposes only the thirteen allowlisted tools; container image is not run in AgentSec's Docker CI on Windows/macOS hosts;  no platform-specific telemetry parsers for those four runtimes yet).
+- Documented limitations (launcher rather than code merge; pinned versions; missing Windows arm64 bundle; policy YAML is a strict subset and waivers carry owner/expiry metadata without an approval workflow; baseline artifacts are per-repository workflow artifacts; MCP Registry publishing is automated with GitHub OIDC while GitHub Marketplace publishing remains manual; MCP server and web GUI are allowlisted tool surfaces with path confinement, not an OS sandbox; no ACME/automatic HTTP→HTTPS redirect/certificate reload; role tokens give named viewers/operators but no OIDC/RBAC per tool/per-user workspaces; jobs and metrics are in-memory and reset on restart; the web GUI exposes only the thirteen allowlisted tools; container image is not run in AgentSec's Docker CI on Windows/macOS hosts;  no platform-specific telemetry parsers for those four runtimes yet).
 - Attacks requiring the operator to intentionally set `AGENTSEC_BIN_DIR` to an attacker-controlled directory, bind the MCP HTTP server or web GUI to an untrusted network without a token/TLS/firewall, or point `--workspace` at a directory they do not trust the agent to read or modify.
 
 ## Safe harbor

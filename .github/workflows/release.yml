@@ -79,6 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
       id-token: write
       attestations: write
     steps:
@@ -101,13 +102,25 @@ jobs:
             assets/*.zip
             assets/*.cdx.json
             assets/checksums.txt
+      - name: Download provenance for release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd assets
+          for f in *.tar.gz *.zip *.cdx.json checksums.txt; do
+            tmp="$(mktemp -d)"
+            (cd "$tmp" && gh attestation download "$OLDPWD/$f" -R Amirhosseing/agentsec)
+            cat "$tmp"/*.jsonl > "${f}.intoto.jsonl"
+            rm -rf "$tmp"
+          done
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign release assets with cosign (keyless)
         run: |
           set -euo pipefail
           cd assets
-          for f in *.tar.gz *.zip *.cdx.json checksums.txt; do
+          for f in *.tar.gz *.zip *.cdx.json checksums.txt *.intoto.jsonl; do
             cosign sign-blob --yes --bundle "${f}.sigstore.json" "$f"
           done
       - name: Verify provenance and signatures before publishing
@@ -118,6 +131,8 @@ jobs:
           cd assets
           for f in *.tar.gz *.zip *.cdx.json checksums.txt; do
             gh attestation verify "$f" --repo Amirhosseing/agentsec
+          done
+          for f in *.tar.gz *.zip *.cdx.json checksums.txt *.intoto.jsonl; do
             cosign verify-blob --bundle "${f}.sigstore.json" \
               --certificate-identity "https://github.com/Amirhosseing/agentsec/.github/workflows/release.yml@refs/tags/${GITHUB_REF_NAME}" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
@@ -134,6 +149,8 @@ jobs:
             --verify-tag
       - name: Update package manifests
         if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 scripts/update_packaging.py --version "${GITHUB_REF_NAME#v}" --checksums assets/checksums.txt
@@ -147,7 +164,12 @@ jobs:
           git commit -m "chore: update package manifests for ${GITHUB_REF_NAME}"
           git fetch origin main
           git rebase origin/main
-          git push origin HEAD:main
+          branch="automation/package-manifests-${GITHUB_REF_NAME}"
+          git push origin "HEAD:refs/heads/${branch}"
+          gh pr create --base main --head "$branch" \
+            --title "chore: update package manifests for ${GITHUB_REF_NAME}" \
+            --body "Automated package-manifest refresh from the verified ${GITHUB_REF_NAME} release checksums." \
+            || echo "package-manifest pull request already exists"
 
   # Publish the referenced OCI package only after the immutable archives have
   # passed signature/provenance verification and been released. MCP publication
