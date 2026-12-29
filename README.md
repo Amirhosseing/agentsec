@@ -19,9 +19,9 @@ These are reproducible checks and discovery links, not a claim that AgentSec is 
 
 **MCPRush listing:**
 
-[![AgentSec MCP server](https://mcprush.com/badge/amirhosseing-agentsec-mcp/card.svg)](https://mcprush.com/to/amirhosseing-agentsec-mcp?ref=badge)
+[![AgentSec MCP on mcprush](https://mcprush.com/badge/amirhosseing-agentsec-mcp/score.svg?theme=light)](https://mcprush.com/to/amirhosseing-agentsec-mcp?ref=badge)
 
-The card reports the directory's own listing and scan status; it is not a security validation.
+The score badge reports the directory's own listing and scan status; it is not a security validation.
 
 ![AgentSec architecture: one versioned bundle, one command surface, the eight Agent Security Stack tools and the quickstart pipeline](docs/agentsec-architecture.svg)
 
