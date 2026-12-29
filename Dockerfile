@@ -5,8 +5,8 @@
 #
 # Base images can be overridden for mirrors/air-gapped registries with
 # --build-arg GO_IMAGE=... --build-arg RUNTIME_IMAGE=...
-ARG GO_IMAGE=golang:1.27.5-bookworm
-ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot
+ARG GO_IMAGE=golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 # The official golang image already provides bash, curl, tar/gzip, CA
 # certificates and python3 (for the SBOM generator and zip packaging), so no
