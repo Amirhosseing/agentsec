@@ -1,27 +1,41 @@
-# AgentSec — one CLI for the Agent Security Stack
+# AgentSec
 
-**Eight focused security tools. One command, one bundle, one workspace.**
+**Find risky AI agent and MCP configs before they run.**
+Offline. Nothing in your config is executed. Nothing is uploaded.
 
 [![CI](https://github.com/Amirhosseing/agentsec/actions/workflows/ci.yml/badge.svg)](https://github.com/Amirhosseing/agentsec/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Amirhosseing/agentsec)](https://github.com/Amirhosseing/agentsec/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Go 1.27.5+](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8?logo=go&logoColor=white)](go.mod)
-[![M8ven Score](https://m8ven.ai/badge/mcp/amirhosseing/agentsec)](https://m8ven.ai/mcp/amirhosseing/agentsec?s=readme)
 
-## Trust and validation
+## Try it
 
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/Amirhosseing/agentsec/badge)](https://scorecard.dev/viewer/?uri=github.com/Amirhosseing/agentsec)
-[![CodeQL](https://github.com/Amirhosseing/agentsec/actions/workflows/codeql.yml/badge.svg)](https://github.com/Amirhosseing/agentsec/actions/workflows/codeql.yml)
+```sh
+brew tap Amirhosseing/agentsec https://github.com/Amirhosseing/agentsec && brew install agentsec
+agentsec scan .
+```
 
-[Official MCP Registry record](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec) · [Official MCP SDK conformance test](scripts/mcp-sdk-test.py) · [Release verification: SBOM, checksums, cosign and provenance](docs/distribution.md#verifying-releases) · [Security scan evidence](docs/security-scans.md) · [OpenSSF Best Practices evidence](docs/openssf-best-practices.md)
+Or with Docker:
 
-These are reproducible checks and discovery links, not a claim that AgentSec is vulnerability-free. Independent MCP-specific scan reports are not yet published. M8ven, Glama, PulseMCP and MCPRush are directories or trust indexes, not security certifications.
+```sh
+docker run --rm -v "$PWD:/workspace" ghcr.io/amirhosseing/agentsec:0.9.1 scan .
+```
 
-**MCPRush listing:**
+Scoop and release archives are covered in [Install](#install). AgentSec is alpha software.
 
-[![AgentSec MCP on mcprush](https://mcprush.com/badge/amirhosseing-agentsec-mcp/score.svg?theme=light)](https://mcprush.com/to/amirhosseing-agentsec-mcp?ref=badge)
+## What it catches
 
-The score badge reports the directory's own listing and scan status; it is not a security validation.
+- Plaintext secrets in MCP server configs
+- Unpinned MCP server launches and remote HTTP servers
+- GitHub Actions workflows that let a fork pull request assume a cloud role
+- Weak settings in self-hosted tools such as Keycloak and Authelia
+
+Findings are leads to investigate, not proof that a repository is safe. See [Limits and roadmap](#limits-and-roadmap).
+
+## Add it to CI
+
+`agentsec init .` creates a GitHub workflow that fails pull requests only on new findings. See the [code scanning guide](docs/code-scanning.md).
+
+## How it fits together
 
 ![AgentSec architecture: one versioned bundle, one command surface, the eight Agent Security Stack tools and the quickstart pipeline](docs/agentsec-architecture.svg)
 
@@ -655,6 +669,21 @@ The release workflow builds five bundles: linux/darwin amd64 + arm64 and windows
 - **Policy limits:** policies use a strict YAML subset (block mappings/sequences, scalars, quoted strings, flat flow lists, comments; no anchors, tags, block scalars, flow mappings or includes), are capped at 1 MiB / 200 rules / 100 path entries, match workspace-relative POSIX paths case-sensitively, and apply the first matching rule/path entry in declaration order. Waivers carry owner/expiry metadata only (no approval workflow); expired rules are ignored and reported. Allow/override decisions change exit codes, summaries, SARIF suppressions/levels and annotations, not the underlying scanner output.
 - **Distribution limits:** Homebrew/Scoop formulas in this repo are refreshed from release checksums by CI (they require the release archives to exist, i.e. the just-published version); winget submission and GitHub Marketplace publishing are manual steps; `server.json` describes the MCP Registry package; the Glama claim is a static claim file. The TUI is a line-oriented menu (no raw-mode full-screen terminal UI), and `agentsec completion` emits static completion scripts rather than dynamic completion of filesystem paths.
 - Roadmap: a single-binary Go workspace build, additional recipes (for example AgentIR → Preflight Detect replay), native harness parsers for agent gateways and WebUI/agent chats, native Windows/macOS service packaging, container images per tool, an OIDC/SSO front end for the web GUI, and publishing the GitHub Marketplace listing. The [MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec) uses the name `io.github.Amirhosseing/agentsec`.
+
+## Trust and validation
+
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/Amirhosseing/agentsec/badge)](https://scorecard.dev/viewer/?uri=github.com/Amirhosseing/agentsec)
+[![CodeQL](https://github.com/Amirhosseing/agentsec/actions/workflows/codeql.yml/badge.svg)](https://github.com/Amirhosseing/agentsec/actions/workflows/codeql.yml)
+
+[Official MCP Registry record](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Amirhosseing/agentsec) · [Official MCP SDK conformance test](scripts/mcp-sdk-test.py) · [Release verification: SBOM, checksums, cosign and provenance](docs/distribution.md#verifying-releases) · [Security scan evidence](docs/security-scans.md) · [OpenSSF Best Practices evidence](docs/openssf-best-practices.md)
+
+These are reproducible checks and discovery links, not a claim that AgentSec is vulnerability-free. Independent MCP-specific scan reports are not yet published. M8ven, Glama, PulseMCP and MCPRush are directories or trust indexes, not security certifications.
+
+**MCPRush listing:**
+
+[![AgentSec MCP on mcprush](https://mcprush.com/badge/amirhosseing-agentsec-mcp/score.svg?theme=light)](https://mcprush.com/to/amirhosseing-agentsec-mcp?ref=badge)
+
+The score badge reports the directory's own listing and scan status; it is not a security validation.
 
 ## License
 
