@@ -28,6 +28,7 @@ const changedOnly = String(env.INPUT_CHANGED_ONLY ?? "false").trim().toLowerCase
 const requireAll = String(env.INPUT_REQUIRE_ALL ?? "true").trim().toLowerCase() !== "false";
 const changedSince = (env.INPUT_CHANGED_SINCE || "").trim();
 const policyRel = (env.INPUT_POLICY_FILE || "").trim();
+const policySource = (env.INPUT_POLICY_SOURCE || "auto").trim().toLowerCase();
 const annotations = String(env.INPUT_ANNOTATIONS ?? "true").trim().toLowerCase() !== "false";
 const defaultBranch = (env.DEFAULT_BRANCH || "").trim();
 const verifyAttestation = String(env.INPUT_VERIFY_ATTESTATION ?? "true").trim().toLowerCase() !== "false";
@@ -229,11 +230,12 @@ function buildSummaryMarkdown(report, exitCode, meta = {}) {
   );
   if (report.policy) {
     const p = report.policy;
-    let policyLine = `Policy \`${p.file}\` (${p.version}, ${p.rules} rule(s), ${p.path_rules} path rule(s)): ` +
+    let policyLine = `Policy \`${meta.policyLabel || p.file}\` (${p.version}, ${p.rules} rule(s), ${p.path_rules} path rule(s)): ` +
       `${p.suppressed} suppressed, ${p.overridden} overridden, ${(p.expired || []).length} expired.`;
     if (p.expired && p.expired.length) policyLine += ` Expired (ignored): ${p.expired.map((id) => `\`${id}\``).join(", ")}.`;
     lines.push("", policyLine);
   }
+  if (meta.policyNote) lines.push("", `> ${meta.policyNote}`);
   if (report.baseline) {
     const b = report.baseline;
     let baselineLine =
@@ -485,6 +487,62 @@ async function downloadBaselineArtifact() {
   }
 }
 
+// resolvePolicy picks the policy file to enforce. On pull requests the default
+// is the base commit's copy, so a pull request cannot waive its own findings.
+// If the base commit has no policy the scan runs without one. Any other failure
+// stops the scan, because the base policy may be stricter than the defaults.
+async function resolvePolicy(isPr) {
+  if (!["auto", "base", "head"].includes(policySource)) {
+    throw new Error(`invalid policy-source ${JSON.stringify(policySource)} (use auto, base or head)`);
+  }
+  if (!policyRel) return { path: "", label: "", note: "" };
+  const headPath = path.resolve(workspace, policyRel);
+  if (policySource === "head" || !isPr) return { path: headPath, label: "", note: "" };
+
+  const rel = path.relative(workspace, headPath).split(path.sep).join("/");
+  if (!rel || rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) {
+    throw new Error(`policy-file ${policyRel} is outside the workspace; set policy-source: head to use it on pull requests`);
+  }
+  let base = "";
+  try {
+    base = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, "utf8")).pull_request.base.sha;
+  } catch {
+    /* handled below */
+  }
+  let text = null;
+  const cannotRead = (why) =>
+    new Error(`cannot read ${policyRel} from the base branch (${why}); check contents: read, or set policy-source: head`);
+  if (!/^[0-9a-f]{40,64}$/.test(String(base)) || !repository || !ghToken) {
+    throw cannotRead("the base commit, repository or token is missing");
+  }
+  const url = `${apiUrl}/repos/${repository}/contents/${rel.split("/").map(encodeURIComponent).join("/")}?ref=${base}`;
+  let res;
+  try {
+    res = await fetch(url, { headers: { ...apiHeaders(), Accept: "application/vnd.github.raw+json" } });
+    if (res.ok) text = await res.text();
+  } catch (err) {
+    throw cannotRead(err.message);
+  }
+  if (!res.ok && res.status !== 404) throw cannotRead(`GitHub returned HTTP ${res.status}`);
+  if (text === null) {
+    const note = `Policy \`${policyRel}\` was not applied because the base branch does not have it. Policy changes take effect after they are merged.`;
+    log(`::warning::agentsec: ${note}`);
+    return { path: "", label: "", note };
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agentsec-policy-"));
+  tempDirs.push(tmp);
+  const basePath = path.join(tmp, path.basename(headPath));
+  fs.writeFileSync(basePath, text);
+  const normalize = (s) => s.replace(/\r\n/g, "\n");
+  const headText = fs.existsSync(headPath) ? fs.readFileSync(headPath, "utf8") : "";
+  let note = "";
+  if (normalize(headText) !== normalize(text)) {
+    note = `This pull request changes \`${policyRel}\`. The scan used the base branch copy; the changes take effect after they are merged.`;
+    log(`::notice::agentsec: ${note}`);
+  }
+  return { path: basePath, label: `${policyRel} (base branch)`, note };
+}
+
 async function main() {
   const eventName = env.GITHUB_EVENT_NAME || "";
   const isPr = ["pull_request", "pull_request_target"].includes(eventName);
@@ -521,6 +579,7 @@ async function main() {
     log(`::notice::agentsec: no baseline available, so every finding is treated as new; the policy threshold or built-in high floor applies`);
   }
 
+  const policy = await resolvePolicy(isPr);
   const bin = await ensureBundle();
   const sarifPath = path.resolve(workspace, sarifRel);
   const sarifAbs = path.isAbsolute(sarifRel) ? sarifRel : path.resolve(workspace, sarifRel);
@@ -531,7 +590,7 @@ async function main() {
   if (failOn) args.push("--fail-on", failOn);
   if (requireAll) args.push("--require-all");
   if (tools) args.push("--tools", tools);
-  if (policyRel) args.push("--policy", path.resolve(workspace, policyRel));
+  if (policy.path) args.push("--policy", policy.path);
   if (baselinePath) args.push("--baseline", baselinePath);
   if (baselineTtl) args.push("--baseline-ttl", baselineTtl);
   if (changedOnly) {
@@ -557,7 +616,7 @@ async function main() {
   const baselineReady = [0, 2].includes(exitCode) && report?.schema === "agentsec.report/v1" &&
     !report.changed_only && report.summary?.tools_missing === 0 && report.summary.tools_error === 0;
   setOutput("baseline-ready", baselineReady ? "true" : "false");
-  const markdown = buildSummaryMarkdown(report, exitCode, { baselineSource });
+  const markdown = buildSummaryMarkdown(report, exitCode, { baselineSource, policyLabel: policy.label, policyNote: policy.note });
   if (env.GITHUB_STEP_SUMMARY && report) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, markdown + "\n");
   await postPrComment(markdown);
   for (const dir of tempDirs) {

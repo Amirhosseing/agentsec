@@ -41,6 +41,7 @@ jobs:
 | `require-all` | `true` | Fail with exit 1 if any selected scanner is missing; set `false` only for intentionally reduced coverage. |
 | `tools` | all | Comma-separated subset: `agent-preflight, preflight, trustgate, preflight-detect, aig`. |
 | `policy-file` | — | Path to an `agentsec.policy/v1` file (for example `.agentsec/policy.yml`). See [policy.md](policy.md). |
+| `policy-source` | `auto` | Which copy of `policy-file` to enforce. `auto` and `base` use the base commit on pull requests, so a pull request cannot waive its own findings. `head` always uses the checkout. |
 | `sarif-file` | `agentsec.sarif` | Output SARIF file. |
 | `report-file` | `agentsec-report.json` | Output `agentsec.report/v1` JSON report. |
 | `baseline-file` | — | A previous report path, or `auto` to download the baseline artifact (also enables baseline comparison for an explicit `fail-on` value). |
@@ -63,6 +64,12 @@ Outputs: `exit-code`, `sarif-file`, `report-file`, `comment-url`, `baseline-used
 4. If no baseline artifact exists yet (first run, expired, or missing `actions: read`), the action logs a notice/warning and continues without a baseline: every finding is treated as new and `fail-on` resolves to `high`.
 
 Baseline fingerprints are stable 32-hex hashes of `tool + rule_id + file + message + title` (line numbers and scanner versions are excluded), so moving code around does not create phantom "new" findings, while changing the message or file does.
+
+## Policy changes in pull requests
+
+On pull requests the action reads `policy-file` from the base commit through the GitHub API, which needs `contents: read`. If the pull request edits the policy, the comment says so and the change takes effect after it is merged. If the base branch has no policy yet, the scan runs without one and says so: no waiver applies and the built-in `high` threshold is used. If GitHub cannot return the policy for another reason, the scan stops with exit code 1.
+
+To accept a finding, merge the waiver in its own pull request first. A pull request that can edit the workflow file can still change these settings, so require review for `.github/workflows/` and `.agentsec/` with CODEOWNERS.
 
 ## Inline annotations
 

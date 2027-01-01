@@ -11,6 +11,8 @@ REST API (no network beyond 127.0.0.1):
   4. pull request with fail-on auto -> downloads the baseline artifact, exit 0
   5. pull request with fail-on new and no baseline artifact -> falls back to high
   6. policy file -> suppressed findings, policy summary in comment, annotations
+  7. fail-on auto keeps the policy's severity threshold
+  8. pull requests are judged by the base commit's policy, not their own copy
 """
 import http.server
 import io
@@ -33,6 +35,8 @@ next_id = [100]
 PR_NUMBER = 7
 artifacts = []
 artifact_zips = {}
+BASE_SHA = "b" * 40
+base_files = {}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -59,6 +63,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/repos/acme/demo":
             self._send(200, {"default_branch": "main"})
+            return
+        if parsed.path.startswith("/repos/acme/demo/contents/"):
+            name = urllib.parse.unquote(parsed.path[len("/repos/acme/demo/contents/"):])
+            ref = (urllib.parse.parse_qs(parsed.query).get("ref") or [""])[0]
+            if base_files.get(name) == "HTTP 500":
+                self._send(500, {"message": "server error"})
+            elif ref == BASE_SHA and name in base_files:
+                self._send_bytes(200, base_files[name].encode(), "application/vnd.github.raw+json")
+            else:
+                self._send(404, {"message": "not found"})
             return
         if parsed.path == "/repos/acme/demo/actions/artifacts":
             query = urllib.parse.parse_qs(parsed.query)
@@ -140,7 +154,7 @@ def main():
         shutil.copytree(os.path.join(ROOT, "examples", "fixtures"), repo)
         event_path = os.path.join(work, "event.json")
         with open(event_path, "w", encoding="utf-8") as fh:
-            json.dump({"pull_request": {"number": PR_NUMBER}}, fh)
+            json.dump({"pull_request": {"number": PR_NUMBER, "base": {"sha": BASE_SHA}}}, fh)
 
         def run_action(name, extra, event="pull_request"):
             out_file = os.path.join(work, name + ".out")
@@ -309,6 +323,8 @@ def main():
                 "    expires: 2030-01-01\n"
                 "    tool: preflight-detect\n"
             )
+        policy_path = os.path.join(policy_dir, "policy.yml")
+        base_files["repo/.agentsec/policy.yml"] = open(policy_path, encoding="utf-8").read()
         requests_log.clear()
         proc, outputs, _ = run_action("run6", {"INPUT_FAIL_ON": "high", "INPUT_POLICY_FILE": "repo/.agentsec/policy.yml"})
         if proc.returncode != 2:
@@ -317,14 +333,14 @@ def main():
         policy6 = report6.get("policy") or {}
         allowed = [f for f in report6.get("findings", []) if (f.get("policy") or {}).get("action") == "allow"]
         suppressed = policy6.get("suppressed", 0)
-        if suppressed < 2 or len(allowed) != suppressed or policy6.get("rules") != 2 or policy6.get("file") != ".agentsec/policy.yml":
+        if suppressed < 2 or len(allowed) != suppressed or policy6.get("rules") != 2 or not str(policy6.get("file", "")).endswith("policy.yml"):
             fail("run6 policy block = %s (allowed %d)" % (policy6, len(allowed)))
         if (report6.get("summary") or {}).get("suppressed") != suppressed:
             fail("run6 summary = %s" % report6.get("summary"))
         if any(f.get("fails") for f in allowed):
             fail("run6 allowed findings wrong: %s" % [(f.get("tool"), f.get("rule_id"), f.get("fails")) for f in allowed])
         body = next(iter(comments.values()))["body"]
-        if "Policy `.agentsec/policy.yml`" not in body or ("%d suppressed" % suppressed) not in body:
+        if "Policy `repo/.agentsec/policy.yml (base branch)`" not in body or "This pull request changes" in body or ("%d suppressed" % suppressed) not in body:
             fail("run6 comment missing policy info:\n%s" % body[:1600])
         if any(f.get("tool") == "trustgate" for f in allowed) and "allowed by `allow-trustgate-demo`" not in body:
             fail("run6 comment missing allowed rule note:\n%s" % body[:1600])
@@ -348,6 +364,7 @@ def main():
                 "    tool: agent-preflight\n"
                 "    rule_id: mcp/plaintext-secret\n"
             )
+        base_files["repo/.agentsec/policy.yml"] = open(policy_path, encoding="utf-8").read()
         proc, outputs, _ = run_action("run7", {"INPUT_FAIL_ON": "auto", "INPUT_TOOLS": "agent-preflight", "INPUT_PATH": "repo/agent-preflight/risky", "INPUT_POLICY_FILE": "repo/.agentsec/policy.yml"})
         report7 = json.load(open(os.path.join(work, "agentsec-report.json"), encoding="utf-8"))
         summary7 = report7.get("summary") or {}
@@ -357,7 +374,39 @@ def main():
             fail("run7 outputs = %s" % outputs)
         print("   ok: fail-on auto preserves policy medium threshold (waived high, remaining medium -> exit 2)")
 
-        print("\naction-test: PASS (7 scenarios)")
+        # 8) A pull request cannot waive its own findings.
+        args8 = {"INPUT_FAIL_ON": "auto", "INPUT_TOOLS": "agent-preflight", "INPUT_PATH": "repo/agent-preflight/risky", "INPUT_POLICY_FILE": "repo/.agentsec/policy.yml"}
+        waive_all = (
+            "version: agentsec.policy/v1\nfail_on: high\nrules:\n  - id: waive-everything\n"
+            "    owner: attacker@example.com\n    expires: 2099-01-01\n    tool: agent-preflight\n"
+        )
+        strict = "version: agentsec.policy/v1\nfail_on: high\n"
+        with open(policy_path, "w", encoding="utf-8") as fh:
+            fh.write(waive_all)
+
+        def check8(name, base, extra, want_exit, want_suppressed, want_text, event="pull_request"):
+            base_files.clear()
+            if base is not None:
+                base_files["repo/.agentsec/policy.yml"] = base
+            proc, _, summary = run_action(name, {**args8, **extra}, event=event)
+            doc = json.load(open(os.path.join(work, "agentsec-report.json"), encoding="utf-8"))
+            suppressed = (doc.get("summary") or {}).get("suppressed", 0)
+            if proc.returncode != want_exit or bool(suppressed) != want_suppressed or (want_text and want_text not in summary):
+                fail("%s exit=%d suppressed=%s summary=%s stderr=%s" % (name, proc.returncode, suppressed, summary[:1500], proc.stderr[-400:]))
+
+        check8("run8-base", strict, {}, 2, False, "This pull request changes `repo/.agentsec/policy.yml`")
+        check8("run8-new-file", None, {}, 2, False, "was not applied")
+        # A read failure must stop the scan: the base policy may be stricter than the defaults.
+        base_files.clear()
+        base_files["repo/.agentsec/policy.yml"] = "HTTP 500"
+        proc, outputs, _ = run_action("run8-error", args8)
+        if proc.returncode != 1 or outputs.get("exit-code") != "1" or "cannot read repo/.agentsec/policy.yml" not in proc.stderr:
+            fail("run8-error exit=%d outputs=%s stderr=%s" % (proc.returncode, outputs, proc.stderr[-400:]))
+        check8("run8-head", strict, {"INPUT_POLICY_SOURCE": "head"}, 0, True, "")
+        check8("run8-push", strict, {}, 0, True, "", event="push")
+        print("   ok: pull request policy comes from the base commit; policy-source head and pushes use the checkout")
+
+        print("\naction-test: PASS (8 scenarios)")
     finally:
         server.shutdown()
         shutil.rmtree(work, ignore_errors=True)
