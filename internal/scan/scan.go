@@ -80,7 +80,7 @@ type Options struct {
 	MaxSnapshots int
 	// BaselineFile optionally points at a previous agentsec.report/v1 JSON
 	// report. Findings present in it are marked "existing" and only new
-	// findings can make the scan exit 2.
+	// findings can make the scan exit 2. An expired baseline is ignored.
 	BaselineFile string
 	// BaselineTTL optionally expires the baseline report at generation time
 	// (Go duration such as 168h). Empty means no expiry.
@@ -183,8 +183,11 @@ type Report struct {
 	ChangedOnly  *ChangedOnlyInfo    `json:"changed_only,omitempty"`
 	Policy       *PolicyInfo         `json:"policy,omitempty"`
 	BaselineMeta *BaselineReportMeta `json:"baseline_meta,omitempty"`
-	Tools        []ToolResult        `json:"tools"`
-	Findings     []Finding           `json:"findings"`
+	// BaselineExpired is set when the supplied baseline had expired and was
+	// ignored. It holds the expiry time.
+	BaselineExpired string       `json:"baseline_expired,omitempty"`
+	Tools           []ToolResult `json:"tools"`
+	Findings        []Finding    `json:"findings"`
 }
 
 var (
@@ -346,12 +349,21 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	}
 
 	var baselineSnapshot *BaselineSnapshot
+	baselineExpired := ""
 	if strings.TrimSpace(opts.BaselineFile) != "" {
 		snapshot, err := LoadBaselineSnapshot(opts.BaselineFile)
 		if err != nil {
 			return Report{}, err
 		}
-		baselineSnapshot = &snapshot
+		expired, expiresAt, _ := BaselineExpiry(Report{BaselineMeta: snapshot.Meta}, opts.Now())
+		if expired {
+			baselineExpired = "invalid expiry date"
+			if !expiresAt.IsZero() {
+				baselineExpired = expiresAt.UTC().Format(time.RFC3339)
+			}
+		} else {
+			baselineSnapshot = &snapshot
+		}
 	}
 	baselineSet := map[string]bool(nil)
 	if baselineSnapshot != nil {
@@ -396,6 +408,11 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		FailOn:      failOn,
 		Tools:       make([]ToolResult, 0, len(tools)),
 		Findings:    make([]Finding, 0),
+
+		BaselineExpired: baselineExpired,
+	}
+	if baselineExpired != "" {
+		progress("[scan] baseline expired (%s) and was ignored: every finding is treated as new", baselineExpired)
 	}
 	if opts.BaselineTTL > 0 {
 		report.BaselineMeta = &BaselineReportMeta{
@@ -447,7 +464,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		}
 	}
 	if changedSet != nil {
-		filtered, dropped := filterChanged(report.Findings, changedSet)
+		filtered, dropped := filterChanged(report.Findings, changedSet, trustInputsChanged(absRoot, changed))
 		report.Findings = filtered
 		info := &ChangedOnlyInfo{Since: sinceUsed, Files: changed, DroppedFindings: dropped}
 		if len(info.Files) > maxChangedFilesListed {

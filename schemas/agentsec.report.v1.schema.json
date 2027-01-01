@@ -446,6 +446,10 @@
         }
       }
     },
+    "baseline_expired": {
+      "type": "string",
+      "description": "Present when the supplied baseline had expired and was ignored. Holds its expiry time."
+    },
     "baseline_meta": {
       "type": "object",
       "description": "Optional baseline provenance recorded when --baseline-ttl is used (or by `agentsec baseline expire`).",

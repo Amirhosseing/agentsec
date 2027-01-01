@@ -73,6 +73,8 @@ type BaselineSnapshot struct {
 	Findings map[string]bool
 	ByTool   map[string]map[string]bool
 	Count    int
+	// Meta carries the optional expiry recorded in the baseline report.
+	Meta *BaselineReportMeta
 }
 
 // LoadBaseline reads a previous agentsec.report/v1 JSON report and returns the
@@ -94,8 +96,9 @@ func LoadBaselineSnapshot(path string) (BaselineSnapshot, error) {
 		return BaselineSnapshot{}, fmt.Errorf("baseline %q: %v", path, err)
 	}
 	var doc struct {
-		Schema   string    `json:"schema"`
-		Findings []Finding `json:"findings"`
+		Schema       string              `json:"schema"`
+		Findings     []Finding           `json:"findings"`
+		BaselineMeta *BaselineReportMeta `json:"baseline_meta"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return BaselineSnapshot{}, fmt.Errorf("baseline %q is not valid JSON: %v", path, err)
@@ -108,6 +111,7 @@ func LoadBaselineSnapshot(path string) (BaselineSnapshot, error) {
 		Findings: make(map[string]bool, len(doc.Findings)),
 		ByTool:   map[string]map[string]bool{},
 		Count:    len(doc.Findings),
+		Meta:     doc.BaselineMeta,
 	}
 	for _, f := range doc.Findings {
 		snapshot.Findings[f.Fingerprint] = true
@@ -158,18 +162,19 @@ func GitChangedFiles(root, since string) ([]string, error) {
 	if _, _, err := run("rev-parse", "--verify", "--quiet", since+"^{commit}"); err != nil {
 		return nil, fmt.Errorf("--since %q is not a commit or ref in this repository", since)
 	}
-	diffOut, _, err := run("diff", "--name-only", "--relative", since)
+	diffOut, _, err := run("diff", "-z", "--name-only", "--relative", since)
 	if err != nil {
 		return nil, fmt.Errorf("cannot list changed files since %s: %v", since, err)
 	}
-	othersOut, _, err := run("ls-files", "--others", "--exclude-standard")
+	othersOut, _, err := run("ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return nil, fmt.Errorf("cannot list untracked files: %v", err)
 	}
 	seen := map[string]bool{}
 	for _, blob := range []string{diffOut, othersOut} {
-		for _, line := range strings.Split(strings.ReplaceAll(blob, "\r\n", "\n"), "\n") {
-			p := strings.TrimSpace(filepath.ToSlash(strings.TrimPrefix(line, "./")))
+		// -z output is NUL-separated and never quoted, so non-ASCII names and
+		// names containing quotes or newlines match scanner-reported paths.
+		for _, p := range strings.Split(blob, "\x00") {
 			if p == "" {
 				continue
 			}
@@ -254,11 +259,15 @@ func applyBaseline(findings []Finding, snapshot BaselineSnapshot, currentAll []F
 
 // filterChanged keeps findings whose file is in the changed set. Findings
 // without a file cannot be attributed to a path and are always kept.
-func filterChanged(findings []Finding, changed map[string]bool) ([]Finding, int) {
+//
+// keepTrustgate keeps every trustgate finding. Trustgate joins workflows with
+// IAM definitions but reports only the workflow path, so a change to a
+// Terraform or CloudFormation file can cause a finding in an unchanged file.
+func filterChanged(findings []Finding, changed map[string]bool, keepTrustgate bool) ([]Finding, int) {
 	out := make([]Finding, 0, len(findings))
 	dropped := 0
 	for _, f := range findings {
-		if f.File == "" {
+		if f.File == "" || (keepTrustgate && f.Tool == "trustgate") {
 			out = append(out, f)
 			continue
 		}
@@ -269,6 +278,46 @@ func filterChanged(findings []Finding, changed map[string]bool) ([]Finding, int)
 		dropped++
 	}
 	return out, dropped
+}
+
+const maxTemplateProbeBytes = 4 << 20
+
+// trustInputsChanged reports whether any changed file can affect trustgate's
+// cross-file analysis: workflows, Terraform or CloudFormation templates. When a
+// possible template cannot be inspected (deleted, oversized or not a regular
+// file) it returns true, so findings are kept rather than silently dropped.
+//
+// Files are opened through os.Root, so neither a path nor a symlinked directory
+// can make the probe read outside the scan root.
+func trustInputsChanged(root string, changed []string) bool {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return true
+	}
+	defer dir.Close()
+	for _, name := range changed {
+		rel := normalizeRelPath(name)
+		lower := strings.ToLower(rel)
+		if strings.HasPrefix(lower, ".github/workflows/") || strings.HasSuffix(lower, ".tf") ||
+			strings.HasSuffix(lower, ".tf.json") || strings.HasSuffix(lower, ".tfvars") {
+			return true
+		}
+		switch filepath.Ext(lower) {
+		case ".yml", ".yaml", ".json", ".template":
+		default:
+			continue
+		}
+		local := filepath.FromSlash(rel)
+		info, err := dir.Lstat(local)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxTemplateProbeBytes {
+			return true
+		}
+		data, err := dir.ReadFile(local)
+		if err != nil || bytes.Contains(data, []byte("AWSTemplateFormatVersion")) || bytes.Contains(data, []byte("AWS::")) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeRelPath(p string) string {
