@@ -7,6 +7,8 @@ Offline. Nothing in your config is executed. Nothing is uploaded.
 [![Release](https://img.shields.io/github/v/release/Amirhosseing/agentsec)](https://github.com/Amirhosseing/agentsec/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+![AgentSec scanning an MCP config and reporting a plaintext API key, an unpinned server and an unencrypted endpoint](docs/demo.gif)
+
 ## Try it
 
 ```sh
