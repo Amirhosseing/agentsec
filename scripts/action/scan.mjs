@@ -121,7 +121,12 @@ function verifyProvenance(archive, asset) {
   log(`Verifying GitHub build-provenance attestation for ${asset} (gh attestation verify)`);
   const childEnv = { ...process.env };
   if (!childEnv.GH_TOKEN && childEnv.GITHUB_TOKEN) childEnv.GH_TOKEN = childEnv.GITHUB_TOKEN;
-  const res = spawnSync("gh", ["attestation", "verify", archive, "--repo", "Amirhosseing/agentsec"], {
+  const args = [
+    "attestation", "verify", archive,
+    "--repo", "Amirhosseing/agentsec",
+    "--signer-workflow", "Amirhosseing/agentsec/.github/workflows/release.yml",
+  ];
+  const res = spawnSync("gh", args, {
     encoding: "utf8",
     env: childEnv,
     maxBuffer: 16 << 20,
@@ -149,58 +154,70 @@ async function ensureBundle() {
   }
   if (!/^[0-9A-Za-z._-]+$/.test(version)) throw new Error(`invalid version ${JSON.stringify(version)}`);
   const { osName, arch, ext } = platformTag();
-  const cacheRoot = env.RUNNER_TOOL_CACHE
-    ? path.join(env.RUNNER_TOOL_CACHE, "agentsec", version, `${osName}-${arch}`)
-    : path.join(os.tmpdir(), "agentsec-action-cache", version, `${osName}-${arch}`);
-  const cached = binaryIn(cacheRoot);
-  if (cached) {
-    log(`Using cached AgentSec ${version} bundle: ${cacheRoot}`);
-    return cached;
-  }
-
   const asset = `agentsec_${version}_${osName}_${arch}.${ext}`;
   const base = `https://github.com/Amirhosseing/agentsec/releases/download/v${version}`;
+  const cacheDir = env.RUNNER_TOOL_CACHE
+    ? path.join(env.RUNNER_TOOL_CACHE, "agentsec", version, `${osName}-${arch}`)
+    : path.join(os.tmpdir(), "agentsec-action-cache", version, `${osName}-${arch}`);
+  const cachedArchive = path.join(cacheDir, asset);
+
+  // Only the release archive is cached, never extracted binaries. Every run
+  // copies it, verifies the copy and extracts that, so a cache changed by an
+  // earlier job on a self-hosted runner cannot run.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agentsec-action-"));
+  tempDirs.push(tmp);
+  const archive = path.join(tmp, asset);
+  const sumsFile = path.join(tmp, "checksums.txt");
+  await download(`${base}/checksums.txt`, sumsFile);
+  const sums = new Map();
+  for (const line of fs.readFileSync(sumsFile, "utf8").split(/\r?\n/)) {
+    const m = line.trim().match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
+    if (m) sums.set(path.basename(m[2].trim()), m[1].toLowerCase());
+  }
+  const want = sums.get(asset);
+  if (!want) throw new Error(`checksums.txt for v${version} has no entry for ${asset}`);
+
+  let fromCache = false;
   try {
-    const archive = path.join(tmp, asset);
-    const sumsFile = path.join(tmp, "checksums.txt");
+    fs.copyFileSync(cachedArchive, archive);
+    fromCache = sha256File(archive) === want;
+    log(fromCache ? `Using cached ${asset}` : `::warning::agentsec: cached ${asset} does not match checksums.txt; downloading it again`);
+  } catch {
+    /* not cached */
+  }
+  if (!fromCache) {
     log(`Downloading ${base}/${asset}`);
-    await Promise.all([download(`${base}/${asset}`, archive), download(`${base}/checksums.txt`, sumsFile)]);
-    const sums = new Map();
-    for (const line of fs.readFileSync(sumsFile, "utf8").split(/\r?\n/)) {
-      const m = line.trim().match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
-      if (m) sums.set(path.basename(m[2].trim()), m[1].toLowerCase());
-    }
-    const want = sums.get(asset);
-    if (!want) throw new Error(`checksums.txt for v${version} has no entry for ${asset}`);
+    await download(`${base}/${asset}`, archive);
     const got = sha256File(archive);
     if (got !== want) throw new Error(`SHA-256 mismatch for ${asset}: got ${got}, want ${want}`);
-    log(`Verified ${asset} (sha256 ${got.slice(0, 16)}…)`);
-    verifyProvenance(archive, asset);
-
-    const extractDir = path.join(tmp, "extract");
-    fs.mkdirSync(extractDir, { recursive: true });
-    const tarArgs = ext === "zip" ? ["-xf", archive, "-C", extractDir] : ["-xzf", archive, "-C", extractDir];
-    const tar = spawnSync("tar", tarArgs, { stdio: ["ignore", "inherit", "inherit"] });
-    if (tar.error || tar.status !== 0) {
-      throw new Error(`cannot extract ${asset} with tar: ${tar.error ? tar.error.message : "exit " + tar.status}`);
-    }
-    const entries = fs.readdirSync(extractDir).filter((n) => fs.statSync(path.join(extractDir, n)).isDirectory());
-    if (entries.length !== 1) throw new Error(`unexpected archive layout in ${asset}`);
-    const rootDir = path.join(extractDir, entries[0]);
-    fs.mkdirSync(path.dirname(cacheRoot), { recursive: true });
-    try {
-      fs.renameSync(rootDir, cacheRoot);
-    } catch (err) {
-      // Another process may have populated the cache concurrently.
-      if (!binaryIn(cacheRoot)) throw err;
-    }
-    const bin = binaryIn(cacheRoot);
-    if (!bin) throw new Error(`bundle ${asset} does not contain an agentsec binary`);
-    return bin;
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
   }
+  log(`Verified ${asset} (sha256 ${want.slice(0, 16)}…)`);
+  verifyProvenance(archive, asset);
+
+  const extractDir = path.join(tmp, "extract");
+  fs.mkdirSync(extractDir, { recursive: true });
+  const tarArgs = ext === "zip" ? ["-xf", archive, "-C", extractDir] : ["-xzf", archive, "-C", extractDir];
+  const tar = spawnSync("tar", tarArgs, { stdio: ["ignore", "inherit", "inherit"] });
+  if (tar.error || tar.status !== 0) {
+    throw new Error(`cannot extract ${asset} with tar: ${tar.error ? tar.error.message : "exit " + tar.status}`);
+  }
+  const entries = fs.readdirSync(extractDir).filter((n) => fs.statSync(path.join(extractDir, n)).isDirectory());
+  if (entries.length !== 1) throw new Error(`unexpected archive layout in ${asset}`);
+  const bin = binaryIn(path.join(extractDir, entries[0]));
+  if (!bin) throw new Error(`bundle ${asset} does not contain an agentsec binary`);
+
+  if (!fromCache) {
+    // The cache only saves a download, so failing to write it is not an error.
+    try {
+      fs.mkdirSync(cacheDir, { recursive: true });
+      const partial = `${cachedArchive}.${process.pid}`;
+      fs.copyFileSync(archive, partial);
+      fs.renameSync(partial, cachedArchive);
+    } catch (err) {
+      log(`Could not cache ${asset}: ${err.message}`);
+    }
+  }
+  return bin;
 }
 
 function readReport(reportPath) {
@@ -220,7 +237,10 @@ function buildSummaryMarkdown(report, exitCode, meta = {}) {
   }
   lines.push("| Scanner | Status | Findings |", "|---|---|---|");
   for (const t of report.tools || []) {
-    lines.push(`| ${t.name} | ${t.status} | ${t.findings} |`);
+    lines.push(`| ${t.name} | ${t.status}${t.incomplete ? " (incomplete)" : ""} | ${t.findings} |`);
+  }
+  for (const t of (report.tools || []).filter((t) => t.incomplete)) {
+    lines.push("", `> **Incomplete scan:** ${t.name} ${t.message}`);
   }
   const s = report.summary || {};
   lines.push("");

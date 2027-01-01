@@ -122,6 +122,11 @@ func TestProtocolBasics(t *testing.T) {
 	if !strings.Contains(res["instructions"].(string), "workspace") {
 		t.Errorf("instructions = %v", res["instructions"])
 	}
+	// An unsupported version is answered with the newest supported one.
+	out, _ = rpc(t, s, `{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}`)
+	if got := out["result"].(map[string]any)["protocolVersion"]; got != supportedProtocolVersions[0] {
+		t.Errorf("unsupported version answered with %v", got)
+	}
 	// Default protocol version when the client sends none.
 	out, _ = rpc(t, s, `{"jsonrpc":"2.0","id":"abc","method":"initialize","params":{}}`)
 	if out["result"].(map[string]any)["protocolVersion"] != ProtocolVersion {

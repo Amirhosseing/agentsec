@@ -23,6 +23,9 @@ func Text(r Report) string {
 			if tr.Targets > 0 {
 				label += fmt.Sprintf("  (%d target(s))", tr.Targets)
 			}
+			if tr.Incomplete {
+				label += "  INCOMPLETE: " + tr.Message
+			}
 		} else if tr.Status == StatusError && tr.Message != "" {
 			label += ": " + tr.Message
 		}

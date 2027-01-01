@@ -52,6 +52,9 @@ func TestHelperProcess(t *testing.T) {
 	case "echo":
 		_, _ = io.WriteString(os.Stdout, strings.Join(args[1:], " "))
 		os.Exit(0)
+	case "long":
+		_, _ = io.WriteString(os.Stdout, strings.Repeat("x", 6*1024*1024)+"\nlast")
+		os.Exit(0)
 	case "stdin":
 		data, _ := io.ReadAll(os.Stdin)
 		_, _ = os.Stdout.Write(data)
@@ -281,5 +284,21 @@ func TestFirstLineAndBinaryName(t *testing.T) {
 	}
 	if got := BinaryName(Tool{Binary: "agentir.exe"}); got != "agentir.exe" {
 		t.Errorf("BinaryName already .exe = %q", got)
+	}
+}
+
+// A line longer than any fixed limit must be captured in full and must not
+// block the child; only the live progress copy is shortened.
+func TestCaptureContextStreamLongLine(t *testing.T) {
+	r := helperResolved(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	longest := 0
+	out, _, code := CaptureContextStream(ctx, r, helperArgs("long"), "", func(line string) { longest = max(longest, len(line)) })
+	if code != 0 || len(out) != 6*1024*1024+len("\nlast\n") || !strings.HasSuffix(out, "\nlast\n") {
+		t.Errorf("code = %d, captured %d bytes", code, len(out))
+	}
+	if longest == 0 || longest > maxEmitBytes+len("…") {
+		t.Errorf("longest progress line = %d bytes", longest)
 	}
 }

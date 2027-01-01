@@ -286,6 +286,10 @@
           },
           "message": {
             "type": "string"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "description": "True when the scanner ran but skipped some targets; message says what. Exit code 1 with --require-all."
           }
         }
       }

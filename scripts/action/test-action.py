@@ -13,6 +13,7 @@ REST API (no network beyond 127.0.0.1):
   6. policy file -> suppressed findings, policy summary in comment, annotations
   7. fail-on auto keeps the policy's severity threshold
   8. pull requests are judged by the base commit's policy, not their own copy
+  9. an empty folder is "no targets" for the bundled scanners, not an error
 """
 import http.server
 import io
@@ -406,7 +407,16 @@ def main():
         check8("run8-push", strict, {}, 0, True, "", event="push")
         print("   ok: pull request policy comes from the base commit; policy-source head and pushes use the checkout")
 
-        print("\naction-test: PASS (8 scenarios)")
+        # 9) Real scanners on an empty folder: "nothing to scan" is recognized, not an error.
+        os.makedirs(os.path.join(work, "empty"))
+        proc, _, summary = run_action("run9", {"INPUT_FAIL_ON": "high", "INPUT_PATH": "empty"}, event="push")
+        doc = json.load(open(os.path.join(work, "agentsec-report.json"), encoding="utf-8"))
+        states = {t["name"]: t["status"] for t in doc["tools"]}
+        if proc.returncode != 0 or "error" in states.values() or [states.get(n) for n in ("agent-preflight", "preflight", "preflight-detect", "aig")] != ["no_targets"] * 4:
+            fail("run9 exit=%d tools=%s" % (proc.returncode, doc["tools"]))
+        print("   ok: empty folder -> no_targets from the bundled scanners, exit 0")
+
+        print("\naction-test: PASS (9 scenarios)")
     finally:
         server.shutdown()
         shutil.rmtree(work, ignore_errors=True)

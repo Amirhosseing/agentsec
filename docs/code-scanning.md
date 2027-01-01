@@ -121,7 +121,7 @@ jobs:
 
 ## Triaging code-scanning alerts
 
-- **Alert identity:** SARIF results use `partialFingerprints["agentsec/v1"]`; GitHub keeps alert state attached to that fingerprint when code moves.
+- **Alert identity:** GitHub tracks alerts by `primaryLocationLineHash`. The upload action derives it from the source line; AgentSec supplies it for findings without a line. `agentsec/v1` is AgentSec's own fingerprint, used for baselines and merging, and GitHub ignores it. Findings that no scanner tied to a file appear under "no file associated with this finding".
 - **New vs existing:** in a baseline run, findings already in the baseline are uploaded with a SARIF external suppression (`finding present in the baseline report`), so they do not surface as new PR alerts. The corresponding JSON report marks them `status: "existing"` and `fails: false`.
 - **Policy waivers:** findings allowed by an active rule are also uploaded as suppressed (`allowed by policy rule <id> (owner <owner>, expires <date>)`) and stay visible in the JSON report with `policy.action: "allow"`. Prefer waivers with an owner and a short expiry over permanent alert dismissals: when a rule expires it is reported in `policy.expired`, a warning is printed, and the finding fails the scan again.
 - **Severity overrides:** a `severity` policy rule lowers/raises the SARIF level and the summary counts, and records `originalSeverity` in SARIF properties for auditors.
@@ -132,6 +132,6 @@ jobs:
 ## Notes and limits
 
 - Baseline artifact download uses the GitHub REST API with the action-provided `GITHUB_TOKEN`; private repositories need `actions: read` (included in the example). Artifacts are kept for 30 days and only the newest artifact for the default branch is used.
-- The bundle download is verified against `checksums.txt` and `gh attestation verify` (`verify-attestation: true`); pass `bundle-dir` to run air-gapped or with a pre-extracted bundle.
+- The bundle is verified on every run, cached or not, against `checksums.txt` and `gh attestation verify` (`verify-attestation: true`), which also requires that AgentSec's release workflow signed it. Only the archive is cached, never extracted binaries; pass `bundle-dir` to run air-gapped or with a pre-extracted bundle.
 - Code scanning upload requires GitHub code scanning to be available for the repository and `security-events: write`; SARIF upload runs even when the scan exits 2 on findings, and is skipped when the scan failed to produce a SARIF file.
 - The action never executes scanned configuration and makes no network requests from the scanners themselves; only the bundle download, the baseline artifact download and the optional PR comment/attestation verification talk to GitHub.

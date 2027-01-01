@@ -114,6 +114,9 @@ type SARIFInvocation struct {
 	CommandLine         string `json:"commandLine,omitempty"`
 }
 
+// noFileURI is the location of findings that no scanner tied to a file.
+const noFileURI = "no file associated with this finding"
+
 // SARIF converts the report to SARIF 2.1.0. Rules are deduplicated and keyed
 // as "<tool>:<rule_id>" so identically named rules from different scanners
 // never collide; every finding keeps its unified severity in properties.
@@ -234,6 +237,16 @@ func SARIF(r Report) SARIFDocument {
 				loc.PhysicalLocation.Region = &SARIFRegion{StartLine: f.Line}
 			}
 			res.Locations = []SARIFLocation{loc}
+		} else {
+			// GitHub code scanning shows only results that have a location.
+			res.Locations = []SARIFLocation{{PhysicalLocation: SARIFPhysicalLocation{
+				ArtifactLocation: SARIFArtifactLocation{URI: sarifURI(noFileURI)},
+			}}}
+		}
+		// GitHub's uploader derives this key from the source line. It skips
+		// results without a line, so give those a stable value.
+		if f.Fingerprint != "" && (f.File == "" || f.Line <= 0) {
+			res.PartialFingerprints["primaryLocationLineHash"] = f.Fingerprint
 		}
 		results = append(results, res)
 	}

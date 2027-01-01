@@ -250,10 +250,13 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, au
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if _, ok := authorize(w, r, auth); !ok {
+		principal, ok := authorize(w, r, auth)
+		if !ok {
 			return
 		}
-		preview, err := srv.PreviewFile(r.URL.Query().Get("path"))
+		target := r.URL.Query().Get("path")
+		preview, err := srv.PreviewFile(target)
+		auditFile(r, srv, principal, "web_file_preview", map[string]any{"path": target}, err)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -311,18 +314,23 @@ func handleAPI(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, au
 		} else {
 			flags |= os.O_EXCL
 		}
+		details := map[string]any{"path": clean, "size": len(data), "overwrite": overwrite}
 		f, err := os.OpenFile(abs, flags, 0o644)
 		if err != nil {
+			auditFile(r, srv, principal, "web_file_upload", details, err)
 			writeError(w, http.StatusBadRequest, "cannot write file: "+err.Error())
 			return
 		}
 		if _, err := f.Write(data); err != nil {
 			_ = f.Close()
 			_ = os.Remove(abs)
+			auditFile(r, srv, principal, "web_file_upload", details, err)
 			writeError(w, http.StatusInternalServerError, "cannot write file")
 			return
 		}
-		if err := f.Close(); err != nil {
+		err = f.Close()
+		auditFile(r, srv, principal, "web_file_upload", details, err)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, "cannot write file")
 			return
 		}

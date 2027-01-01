@@ -28,9 +28,12 @@ import (
 )
 
 // ProtocolVersion is used when a client does not request a specific MCP
-// protocol version. Clients that send one get the same version echoed back:
-// the tools capability used here is identical across MCP revisions.
+// protocol version.
 const ProtocolVersion = "2025-06-18"
+
+// supportedProtocolVersions lists the MCP revisions this server speaks, newest
+// first. A client that requests another one is offered the newest.
+var supportedProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 const serverInstructions = "AgentSec exposes the Agent Security Stack as MCP tools. " +
 	"All paths are relative to the server's workspace directory; absolute paths, '..' escapes and symlinks leaving the workspace are rejected. " +
@@ -347,7 +350,7 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 	case "resources/list":
 		return map[string]any{"resources": s.resourcesList()}, nil
 	case "resources/read":
-		return s.resourceRead(params)
+		return s.resourceRead(ctx, params)
 	case "prompts/list":
 		return map[string]any{"prompts": s.promptsList()}, nil
 	case "prompts/get":
@@ -362,7 +365,12 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
 	if len(bytes.TrimSpace(params)) > 0 && json.Unmarshal(params, &p) == nil && strings.TrimSpace(p.ProtocolVersion) != "" {
-		protocol = strings.TrimSpace(p.ProtocolVersion)
+		protocol = supportedProtocolVersions[0]
+		for _, v := range supportedProtocolVersions {
+			if v == strings.TrimSpace(p.ProtocolVersion) {
+				protocol = v
+			}
+		}
 	}
 	return map[string]any{
 		"protocolVersion": protocol,
