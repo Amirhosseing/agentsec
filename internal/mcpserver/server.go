@@ -69,6 +69,10 @@ type Options struct {
 	// RateLimit optionally caps tool calls per second (MCP HTTP and web API);
 	// zero disables rate limiting.
 	RateLimit float64
+	// ProtectedFiles lists server credential and audit files. File previews and
+	// MCP resources never return them, even when they are in the workspace.
+	// Empty entries are ignored.
+	ProtectedFiles []string
 }
 
 // Server is a stateless MCP server. One server may be shared by stdio, HTTP

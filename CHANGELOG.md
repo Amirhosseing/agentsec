@@ -10,6 +10,10 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Cross-tool finding correlation, historical reporting and remediation plans.
 - Enterprise authentication, workspace isolation and granular authorization.
 
+### Security
+
+- File previews (`/api/preview`) and MCP `resources/read` no longer return the server's token, TLS key and audit files, `.agentsec/tokens.json` or common credential files. Previously a viewer token could read the operator token when the tokens file was inside the workspace, which is the `agentsec init` default. Rotate operator tokens if viewer tokens were shared.
+
 ### Fixed
 
 - `scan --baseline` ignores an expired baseline and reports it in `baseline_expired`; previously it still hid existing findings.

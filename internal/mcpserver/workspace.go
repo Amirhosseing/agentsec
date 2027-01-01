@@ -110,6 +110,40 @@ func (s *Server) PrepareUpload(input string, overwrite bool) (abs, clean string,
 	return out, clean, nil
 }
 
+// isProtectedFile reports whether a resolved workspace file must never be
+// returned by previews or MCP resources. It covers the files configured for
+// this server (compared by identity, so links and renamed paths match) and
+// common credential file names. All roles are refused: no caller needs the
+// server to hand back credentials.
+func (s *Server) isProtectedFile(abs string, info os.FileInfo) bool {
+	for _, configured := range s.opts.ProtectedFiles {
+		if strings.TrimSpace(configured) == "" {
+			continue
+		}
+		if other, err := os.Stat(configured); err == nil && os.SameFile(info, other) {
+			return true
+		}
+	}
+	name := strings.ToLower(filepath.Base(abs))
+	if strings.EqualFold(filepath.Base(filepath.Dir(abs)), ".agentsec") && (name == "tokens.json" || name == "audit.jsonl") {
+		return true
+	}
+	switch name {
+	case ".env.example", ".env.sample", ".env.template":
+		return false
+	case ".env", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519":
+		return true
+	}
+	if strings.HasPrefix(name, ".env.") {
+		return true
+	}
+	switch filepath.Ext(name) {
+	case ".pem", ".key", ".p12", ".pfx":
+		return true
+	}
+	return false
+}
+
 // MaxPreviewBytes caps how much of a file the preview and MCP resource
 // readers return.
 const MaxPreviewBytes = 64 << 10
@@ -141,6 +175,9 @@ func (s *Server) PreviewFile(input string) (FilePreview, error) {
 	}
 	if info.IsDir() {
 		return FilePreview{}, fmt.Errorf("path %q is a directory", input)
+	}
+	if s.isProtectedFile(abs, info) {
+		return FilePreview{}, fmt.Errorf("path %q is a protected credential file", input)
 	}
 	f, err := os.Open(abs)
 	if err != nil {
@@ -205,7 +242,7 @@ func (s *Server) ListWorkspaceFiles(limit int) []WorkspaceEntry {
 			return nil
 		}
 		info, ierr := d.Info()
-		if ierr != nil || !info.Mode().IsRegular() {
+		if ierr != nil || !info.Mode().IsRegular() || s.isProtectedFile(p, info) {
 			return nil
 		}
 		out = append(out, WorkspaceEntry{Name: d.Name(), Path: rel, Size: info.Size()})
