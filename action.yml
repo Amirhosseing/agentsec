@@ -171,9 +171,16 @@ runs:
     - name: Merge SARIF reports from parallel jobs (optional)
       if: ${{ always() && inputs.merge-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
       shell: bash
+      env:
+        MERGED_SARIF_FILE: ${{ inputs.merged-sarif-file }}
+        SARIF_FILE: ${{ inputs.sarif-file }}
+        EXTRA_SARIF_DIR: ${{ inputs.extra-sarif-dir }}
       run: |
         set -euo pipefail
-        python3 "$GITHUB_ACTION_PATH/scripts/action/merge_sarif.py"           --output "${{ inputs.merged-sarif-file }}"           --reports "${{ inputs.sarif-file }}"           --extra-dir "${{ inputs.extra-sarif-dir }}"
+        python3 "$GITHUB_ACTION_PATH/scripts/action/merge_sarif.py" \
+          --output "$MERGED_SARIF_FILE" \
+          --reports "$SARIF_FILE" \
+          --extra-dir "$EXTRA_SARIF_DIR"
     - name: Upload merged SARIF to GitHub code scanning
       if: ${{ always() && inputs.merge-sarif == 'true' && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
       uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3

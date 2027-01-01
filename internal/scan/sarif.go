@@ -124,6 +124,10 @@ func SARIF(r Report) SARIFDocument {
 		ver = version.Version
 	}
 
+	// GitHub code scanning ranks security alerts by the rule's numeric
+	// security-severity. A rule takes the score of its most severe finding.
+	securitySeverity := map[string]string{"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "2.0"}
+	ruleRank := map[string]int{}
 	ruleIndex := map[string]int{}
 	var rules []SARIFRule
 
@@ -168,6 +172,10 @@ func SARIF(r Report) SARIFDocument {
 			idx = len(rules)
 			ruleIndex[ruleKey] = idx
 			rules = append(rules, def)
+		}
+		if score := securitySeverity[f.Severity]; score != "" && Rank(f.Severity) > ruleRank[ruleKey] {
+			ruleRank[ruleKey] = Rank(f.Severity)
+			rules[idx].Properties["security-severity"] = score
 		}
 		msg := firstNonEmpty(f.Message, f.Title, f.RuleID)
 		if f.Suggestion != "" {

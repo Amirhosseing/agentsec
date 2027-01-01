@@ -40,7 +40,7 @@ func TestBaselineAPI(t *testing.T) {
 	// Create a baseline report with expiry.
 	rep := scan.Report{
 		Schema: scan.Schema, Version: "0.9.0", GeneratedAt: "2026-12-27T00:00:00Z", Root: srv.Workspace(), FailOn: "high",
-		BaselineMeta: &scan.BaselineReportMeta{CreatedAt: "2026-12-27T00:00:00Z", ExpiresAt: "2027-01-01T00:00:00Z"},
+		BaselineMeta: &scan.BaselineReportMeta{CreatedAt: "2026-12-27T00:00:00Z", ExpiresAt: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)},
 		Findings: []scan.Finding{
 			{Tool: "aig", RuleID: "AIG-001", Severity: "high", File: "a.json", Message: "m", Fingerprint: "11111111111111111111111111111111"},
 			{Tool: "trustgate", RuleID: "TG-003", Severity: "critical", File: "b.yml", Message: "m2", Fingerprint: "22222222222222222222222222222222"},
