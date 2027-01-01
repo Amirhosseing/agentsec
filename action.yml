@@ -1,14 +1,5 @@
 name: "AgentSec Scan"
-description: >-
-  Run the unified offline AgentSec scan (agent-preflight, preflight, trustgate,
-  preflight-detect and aig analyze) over a repository, apply an optional
-  policy-as-code file, upload a merged SARIF 2.1.0 report to GitHub code
-  scanning, annotate failing findings and post a sticky findings comment on
-  pull requests. Pull requests can fail only on new findings by comparing
-  against a baseline artifact uploaded from the default branch. No network
-  access is used by the scanners; the action downloads the pinned AgentSec
-  release bundle once (verified against checksums.txt and GitHub
-  build-provenance attestations) unless bundle-dir is provided.
+description: "Find risky AI agent and MCP configs in pull requests. Offline, zero execution, with SARIF and PR comments."
 author: "Amirhosseing"
 branding:
   icon: "shield"
