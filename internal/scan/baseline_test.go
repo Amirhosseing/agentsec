@@ -408,6 +408,20 @@ func TestGitChangedFiles(t *testing.T) {
 	if strings.Join(got, ",") != "a.txt,new.txt" {
 		t.Errorf("worktree changed = %v", got)
 	}
+	// Non-ASCII names must come back verbatim, both tracked and untracked.
+	write("caf\u00e9.json", "{}\n")
+	runGit("add", "caf\u00e9.json")
+	write("na\u00efve.json", "{}\n")
+	got, err = GitChangedFiles(dir, "HEAD")
+	if err != nil || strings.Join(got, ",") != "a.txt,caf\u00e9.json,na\u00efve.json,new.txt" {
+		t.Errorf("non-ASCII changed = %q, %v", got, err)
+	}
+	runGit("rm", "-q", "-f", "--cached", "caf\u00e9.json")
+	for _, name := range []string{"caf\u00e9.json", "na\u00efve.json"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Committed change since an older ref.
 	runGit("add", "a.txt")
 	runGit("commit", "-q", "-m", "change a")
@@ -437,5 +451,92 @@ func TestGitChangedFiles(t *testing.T) {
 	}
 	if _, err := GitChangedFiles(t.TempDir(), "HEAD"); err == nil || !strings.Contains(err.Error(), "git repository") {
 		t.Errorf("non-repo err = %v", err)
+	}
+}
+
+func TestExpiredBaselineIsIgnored(t *testing.T) {
+	root := setupWorkspace(t)
+	fake := defaultFake()
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	full, err := Run(context.Background(), baseOpts(root, fake))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, expires string
+		ignored       bool
+	}{
+		{"active", "2026-12-22T00:00:00Z", false},
+		{"expired", "2026-12-20T00:00:00Z", true},
+		{"malformed", "not-a-date", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "baseline.json")
+			writeJSONFile(t, path, Report{Schema: Schema, Findings: full.Findings, BaselineMeta: &BaselineReportMeta{ExpiresAt: tc.expires}})
+			opts := baseOpts(root, fake)
+			opts.Now = func() time.Time { return now }
+			opts.BaselineFile = path
+			report, err := Run(context.Background(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (report.BaselineExpired != "") != tc.ignored || (report.Baseline == nil) != tc.ignored {
+				t.Errorf("expired=%q baseline=%+v", report.BaselineExpired, report.Baseline)
+			}
+			wantExit := 0
+			if tc.ignored {
+				wantExit = 2
+			}
+			if report.Summary.ExitCode != wantExit {
+				t.Errorf("exit = %d, want %d", report.Summary.ExitCode, wantExit)
+			}
+			if strings.Contains(Text(report), "expired") != tc.ignored {
+				t.Errorf("text expiry notice mismatch:\n%s", Text(report))
+			}
+		})
+	}
+}
+
+func TestChangedOnlyKeepsTrustgateForTrustInputs(t *testing.T) {
+	root := setupWorkspace(t)
+	for rel, content := range map[string]string{
+		"infra/main.tf": "resource {}\n",
+		"infra/iam.yml": "AWSTemplateFormatVersion: '2010-09-09'\n",
+		"app/app.yml":   "name: app\n",
+	} {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for file, want := range map[string]int{"infra/main.tf": 1, "infra/iam.yml": 1, "infra/deleted.yml": 1, "app/app.yml": 0} {
+		opts := baseOpts(root, defaultFake())
+		opts.ChangedOnly = true
+		opts.ChangedFilesFn = func(string, string) ([]string, error) { return []string{file}, nil }
+		report, err := Run(context.Background(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Findings) != want || (want == 1 && report.Findings[0].Tool != "trustgate") {
+			t.Errorf("%s: findings = %+v, want %d trustgate", file, report.Findings, want)
+		}
+	}
+}
+
+func TestSARIFSecuritySeverityUsesHighest(t *testing.T) {
+	doc := SARIF(Report{Findings: []Finding{
+		{Tool: "aig", RuleID: "AIG-001", Severity: "medium"},
+		{Tool: "aig", RuleID: "AIG-001", Severity: "critical"},
+		{Tool: "aig", RuleID: "AIG-002", Severity: "info"},
+	}})
+	rules := doc.Runs[0].Tool.Driver.Rules
+	if got := rules[0].Properties["security-severity"]; got != "9.5" {
+		t.Errorf("security-severity = %v", got)
+	}
+	if _, ok := rules[1].Properties["security-severity"]; ok {
+		t.Error("info rule must not carry a score")
 	}
 }

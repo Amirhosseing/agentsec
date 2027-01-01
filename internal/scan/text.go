@@ -32,6 +32,9 @@ func Text(r Report) string {
 		fmt.Fprintf(&b, "\nchanged-only since %s: %d changed file(s), %d finding(s) outside changed files dropped\n",
 			r.ChangedOnly.Since, len(r.ChangedOnly.Files), r.ChangedOnly.DroppedFindings)
 	}
+	if r.BaselineExpired != "" {
+		fmt.Fprintf(&b, "\nbaseline: expired (%s) and ignored; every finding is treated as new\n", r.BaselineExpired)
+	}
 	if r.Baseline != nil {
 		bd := r.Baseline
 		fmt.Fprintf(&b, "\nbaseline: %d baseline finding(s) · new %d (critical %d, high %d, medium %d, low %d, info %d; max %s) · existing %d · fixed %d · unverified %d\n",
@@ -119,6 +122,9 @@ func OneLine(r Report) string {
 		s.Findings, s.Critical, s.High, s.Medium, s.Low, s.Info, s.MaxSeverity, s.ExitCode)
 	if r.Baseline != nil {
 		line += fmt.Sprintf("; baseline: %d new, %d existing, %d fixed, %d unverified", r.Baseline.New, r.Baseline.Existing, r.Baseline.Fixed, r.Baseline.Unverified)
+	}
+	if r.BaselineExpired != "" {
+		line += "; baseline expired and ignored"
 	}
 	if r.ChangedOnly != nil {
 		line += fmt.Sprintf("; changed-only since %s (%d file(s))", r.ChangedOnly.Since, len(r.ChangedOnly.Files))

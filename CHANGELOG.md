@@ -10,6 +10,13 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Cross-tool finding correlation, historical reporting and remediation plans.
 - Enterprise authentication, workspace isolation and granular authorization.
 
+### Fixed
+
+- `scan --baseline` ignores an expired baseline and reports it in `baseline_expired`; previously it still hid existing findings.
+- `scan --changed-only` matches non-ASCII file names and keeps TrustGate findings when a workflow, Terraform or CloudFormation file changed.
+- SARIF rules carry `security-severity`, so GitHub code scanning shows the correct severity.
+- The Action passes SARIF merge inputs through environment variables instead of interpolating them into a shell script.
+
 ## [0.9.1] - 2026-12-28
 
 ### Fixed

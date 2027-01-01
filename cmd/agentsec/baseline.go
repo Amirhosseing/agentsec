@@ -36,8 +36,8 @@ or the current directory for the other subcommands).
            fingerprint IDs (--keep ID keeps only those IDs; --drop ID drops IDs).
   clear    Delete every finding in the baseline (keep an empty baseline report).
 
-Expired baselines are never silently used: status/compare print the expiry, and
-Give a fresh baseline when expired.`
+Expired baselines are never silently used: scan ignores an expired baseline and
+treats every finding as new; status and compare print the expiry.`
 
 func cmdBaseline(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 	if len(args) == 0 {

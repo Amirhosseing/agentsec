@@ -241,6 +241,9 @@ function buildSummaryMarkdown(report, exitCode, meta = {}) {
     if (meta.baselineSource) baselineLine += ` Source: ${meta.baselineSource}.`;
     lines.push("", baselineLine);
   }
+  if (report.baseline_expired) {
+    lines.push("", `Baseline expired (${report.baseline_expired}) and was ignored: every finding is treated as new.`);
+  }
   if (report.changed_only) {
     const c = report.changed_only;
     lines.push(`Changed-only since \`${c.since}\`: ${c.files.length} changed file(s), ${c.dropped_findings} finding(s) outside changed files dropped.`);
@@ -549,8 +552,8 @@ async function main() {
   setOutput("report-file", reportRel);
   setOutput("sarif-written", sarifWritten ? "true" : "false");
   setOutput("report-written", reportWritten ? "true" : "false");
-  setOutput("baseline-used", baselinePath ? "true" : "false");
   const report = readReport(reportPath);
+  setOutput("baseline-used", baselinePath && !report?.baseline_expired ? "true" : "false");
   const baselineReady = [0, 2].includes(exitCode) && report?.schema === "agentsec.report/v1" &&
     !report.changed_only && report.summary?.tools_missing === 0 && report.summary.tools_error === 0;
   setOutput("baseline-ready", baselineReady ? "true" : "false");
