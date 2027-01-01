@@ -90,6 +90,9 @@ func CaptureContext(ctx context.Context, r Resolved, args []string, dir string) 
 	return out.String(), errBuf.String(), 1
 }
 
+// maxEmitBytes caps one live progress line. The captured output stays complete.
+const maxEmitBytes = 8 * 1024
+
 // CaptureContextStream is like CaptureContext but also reports each output
 // line from stdout and stderr to emit as it arrives (used for live progress in
 // web GUI jobs). The accumulated stdout/stderr and exit code are identical to
@@ -127,13 +130,23 @@ func CaptureContextStream(ctx context.Context, r Resolved, args []string, dir st
 	var wg sync.WaitGroup
 	scan := func(pipe io.Reader, buf *bytes.Buffer) {
 		defer wg.Done()
-		sc := bufio.NewScanner(pipe)
-		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for sc.Scan() {
-			line := sc.Text()
-			buf.WriteString(line)
-			buf.WriteByte('\n')
-			safeEmit(line)
+		// A Reader has no line limit. A Scanner stops at its limit, which leaves
+		// the pipe undrained and the child blocked until it times out.
+		rd := bufio.NewReaderSize(pipe, 64*1024)
+		for {
+			line, err := rd.ReadString('\n')
+			if line != "" {
+				line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+				buf.WriteString(line)
+				buf.WriteByte('\n')
+				if len(line) > maxEmitBytes {
+					line = strings.ToValidUTF8(line[:maxEmitBytes], "") + "…"
+				}
+				safeEmit(line)
+			}
+			if err != nil {
+				return
+			}
 		}
 	}
 	wg.Add(2)

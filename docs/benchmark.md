@@ -7,7 +7,7 @@ A reproducible, honest evidence pack for the Agent Security Stack. No invented n
 1. **Synthetic fixture replay (deterministic).** Every tool's `doctor` self-test proves its built-in rules fire on committed attack fixtures and stay quiet on benign fixtures. Commands:
    ```sh
    agentsec doctor --require-all --json
-   # bundle smoke (19 checks), MCP smoke (33 checks), Action runner (8 scenarios)
+   # bundle smoke (19 checks), MCP smoke (33 checks), Action runner (9 scenarios)
    bash scripts/smoke-test.sh dist/bundle
    python3 scripts/mcp-smoke-test.py dist/bundle
    python3 scripts/action/test-action.py dist/bundle
@@ -25,7 +25,7 @@ A reproducible, honest evidence pack for the Agent Security Stack. No invented n
 
 ## Current synthetic evidence (December 2026, from release verification)
 
-- AgentSec bundle: **19-check smoke**, **33-check MCP smoke**, **8-scenario Action runner**, **14-check official MCP SDK conformance**. The official SDK check runs on Linux in CI.
+- AgentSec bundle: **19-check smoke**, **33-check MCP smoke**, **9-scenario Action runner**, **14-check official MCP SDK conformance**. The official SDK check runs on Linux in CI.
 - `preflight-detect`: 25 rules, 18 fixtures, 100% rule coverage (`coverage --min-coverage 100`), `mutate --cases 32` = 576 cases with 0 crashes/unstable/errors/regressions.
 - `trustgate`: 13/13 doctor checks, `fork-pr-admin` demo produces TG-003 + TG-010 critical findings; baseline re-run exits 0.
 - `agent-identity-graph`: 11/11 queries, demo snapshot 44 nodes / 56 edges, 42 findings (13 critical, 18 high, 11 medium) incl. 20 `AIG-011` unused grants; `aig least-privilege` emits 21 proposals; deterministic `aig diff` with no drift.

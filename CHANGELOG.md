@@ -12,10 +12,19 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 
 ### Changed
 
+- A severity AgentSec does not know is a scanner error (exit 1) and the finding is reported as high. Previously it became `info` and passed the gate.
+- AIG scanning covers 64 snapshots (was 16) and finds the schema anywhere in a file. Skipped snapshots mark the scanner `incomplete` in the report, and `--require-all` turns that into exit 1.
+- The Action caches only the release archive and verifies it on every run. Attestation checks also require AgentSec's release workflow as the signer.
+- The MCP server answers an unsupported protocol version with the newest one it supports, instead of repeating the request.
+- SARIF upload uses CodeQL Action v4, which needs Node.js 24. Self-hosted runners may need an update.
 - On pull requests, the Action now enforces the base commit's `policy-file`, so a pull request cannot waive its own findings. Merge a waiver first, or set `policy-source: head` for the previous behaviour.
 
 ### Fixed
 
+- A scanner's "nothing to scan" message counts only when it is the whole output, so it cannot hide an error.
+- SARIF gives every finding a location, so GitHub shows findings that have no file.
+- Very long output lines no longer stall a scanner started from the web GUI or MCP server.
+- Web uploads, file previews and MCP resource reads are written to the audit log. File contents are not.
 - A baseline no longer hides an extra identical finding in the same file, or a finding whose severity increased. Both now count as new. Report diffs and merged SARIF also keep every copy.
 
 ## [0.9.2] - 2027-01-01

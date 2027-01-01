@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -55,7 +56,7 @@ func (s *Server) resourcesList() []resourceLink {
 	return out
 }
 
-func (s *Server) resourceRead(params json.RawMessage) (any, *rpcError) {
+func (s *Server) resourceRead(ctx context.Context, params json.RawMessage) (any, *rpcError) {
 	var p struct {
 		URI string `json:"uri"`
 	}
@@ -67,6 +68,11 @@ func (s *Server) resourceRead(params json.RawMessage) (any, *rpcError) {
 		return nil, &rpcError{Code: -32602, Message: err.Error()}
 	}
 	preview, err := s.PreviewFile(rel)
+	exit := 0
+	if err != nil {
+		exit = 1
+	}
+	s.RecordAudit(ctx, "resources/read", params, CallResult{IsError: err != nil, StructuredContent: map[string]any{"exit_code": exit}})
 	if err != nil {
 		return nil, &rpcError{Code: -32002, Message: "resource not available: " + err.Error()}
 	}

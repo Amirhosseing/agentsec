@@ -336,18 +336,18 @@ func TestFindAIGSnapshots(t *testing.T) {
 	write("node_modules/skip.json", `{"schema":"agent-identity-graph/v1"}`)
 	write("c/snap2.json", `prefix "agent-identity-graph/v1" suffix`)
 	write("d/snap.txt", `{"schema":"agent-identity-graph/v1"}`)
-	got := FindAIGSnapshots(root, 10)
+	got, _ := FindAIGSnapshots(root, 10)
 	want := []string{filepath.Join(root, "a", "snap1.json"), filepath.Join(root, "c", "snap2.json")}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("snapshots = %v, want %v", got, want)
 	}
-	if limited := FindAIGSnapshots(root, 1); len(limited) != 1 {
+	if limited, skipped := FindAIGSnapshots(root, 1); len(limited) != 1 || skipped != len(got)-1 {
 		t.Errorf("limited snapshots = %v", limited)
 	}
 }
 
 func TestSeverityAndToolParsing(t *testing.T) {
-	cases := map[string]string{"error": "high", "warning": "medium", "note": "low", "CRITICAL": "critical", "info": "info", "weird": "info", "high": "high", "low": "low", "medium": "medium"}
+	cases := map[string]string{"error": "high", "warning": "medium", "note": "low", "CRITICAL": "critical", "info": "info", "weird": "high", "": "high", "high": "high", "low": "low", "medium": "medium"}
 	for in, want := range cases {
 		if got := NormalizeSeverity(in); got != want {
 			t.Errorf("NormalizeSeverity(%q) = %q, want %q", in, got, want)

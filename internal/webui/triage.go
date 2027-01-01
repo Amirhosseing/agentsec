@@ -84,6 +84,15 @@ func auditTriage(r *http.Request, srv *mcpserver.Server, principal mcpserver.Pri
 	srv.RecordAudit(r.Context(), action, json.RawMessage(raw), res)
 }
 
+// auditFile records a file preview or upload. File contents are never logged.
+func auditFile(r *http.Request, srv *mcpserver.Server, principal mcpserver.Principal, action string, args any, err error) {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	auditTriage(r, srv, principal, action, args, msg)
+}
+
 func handlePolicyGet(w http.ResponseWriter, r *http.Request, srv *mcpserver.Server, auth *mcpserver.Authenticator) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET")

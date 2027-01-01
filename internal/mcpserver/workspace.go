@@ -169,21 +169,40 @@ func (s *Server) PreviewFile(input string) (FilePreview, error) {
 	if err != nil {
 		return FilePreview{}, err
 	}
-	info, err := os.Stat(abs)
+	rel, err := filepath.Rel(s.root, abs)
+	if err != nil {
+		return FilePreview{}, fmt.Errorf("path %q is not accessible", input)
+	}
+	// Open through os.Root and check the opened file itself: a path swapped for
+	// a link after resolveExisting cannot leave the workspace or dodge the
+	// protected-file check.
+	root, err := os.OpenRoot(s.root)
+	if err != nil {
+		return FilePreview{}, fmt.Errorf("path %q is not accessible", input)
+	}
+	defer root.Close()
+	info, err := root.Stat(rel)
 	if err != nil {
 		return FilePreview{}, fmt.Errorf("path %q is not accessible", input)
 	}
 	if info.IsDir() {
 		return FilePreview{}, fmt.Errorf("path %q is a directory", input)
 	}
-	if s.isProtectedFile(abs, info) {
-		return FilePreview{}, fmt.Errorf("path %q is a protected credential file", input)
+	if !info.Mode().IsRegular() {
+		return FilePreview{}, fmt.Errorf("path %q is not a regular file", input)
 	}
-	f, err := os.Open(abs)
+	f, err := root.Open(rel)
 	if err != nil {
 		return FilePreview{}, fmt.Errorf("cannot read %q", input)
 	}
 	defer f.Close()
+	info, err = f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return FilePreview{}, fmt.Errorf("cannot read %q", input)
+	}
+	if s.isProtectedFile(abs, info) {
+		return FilePreview{}, fmt.Errorf("path %q is a protected credential file", input)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxPreviewBytes+1))
 	if err != nil {
 		return FilePreview{}, fmt.Errorf("cannot read %q", input)

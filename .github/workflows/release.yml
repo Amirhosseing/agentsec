@@ -166,10 +166,17 @@ jobs:
           git rebase origin/main
           branch="automation/package-manifests-${GITHUB_REF_NAME}"
           git push origin "HEAD:refs/heads/${branch}"
-          gh pr create --base main --head "$branch" \
+          # The release is already public here, so report a failure loudly but do
+          # not stop the container and MCP Registry jobs that depend on this one.
+          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            echo "package-manifest pull request already exists"
+          elif ! gh pr create --base main --head "$branch" \
             --title "chore: update package manifests for ${GITHUB_REF_NAME}" \
-            --body "Automated package-manifest refresh from the verified ${GITHUB_REF_NAME} release checksums." \
-            || echo "package-manifest pull request already exists"
+            --body "Automated package-manifest refresh from the verified ${GITHUB_REF_NAME} release checksums."; then
+            url="https://github.com/${GITHUB_REPOSITORY}/pull/new/${branch}"
+            echo "::error title=Open the package-manifest pull request by hand::Homebrew and Scoop stay on the old version until you open and merge ${url}"
+            echo "**Action needed:** [open the package-manifest pull request](${url}). Homebrew and Scoop stay on the old version until it is merged." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # Publish the referenced OCI package only after the immutable archives have
   # passed signature/provenance verification and been released. MCP publication

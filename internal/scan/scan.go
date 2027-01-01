@@ -76,7 +76,7 @@ type Options struct {
 	// DataDir locates bundled share data for a resolved tool (used for the
 	// preflight-detect rules directory). Nil means toolset.DataDir.
 	DataDir func(res toolset.Resolved) string
-	// MaxSnapshots caps how many AIG snapshots are analysed. Default 16.
+	// MaxSnapshots caps how many AIG snapshots are analysed. Default 64.
 	MaxSnapshots int
 	// BaselineFile optionally points at a previous agentsec.report/v1 JSON
 	// report. Findings present in it are marked "existing" and only new
@@ -149,6 +149,9 @@ type ToolResult struct {
 	Targets    int    `json:"targets,omitempty"`
 	DurationMS int64  `json:"duration_ms"`
 	Message    string `json:"message,omitempty"`
+	// Incomplete is set when the scanner ran but could not cover every target.
+	// Message explains what was left out. --require-all turns it into exit 1.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // Summary aggregates tool results and findings.
@@ -197,21 +200,30 @@ var (
 
 // NormalizeSeverity maps scanner-specific severities onto the unified scale.
 // agent-preflight/preflight use error/warning/note; the other scanners use
-// critical/high/medium/low/info.
+// critical/high/medium/low/info. An unknown or empty value maps to "high" so it
+// can never slip under a threshold; the scan also reports it as a scanner error.
 func NormalizeSeverity(s string) string {
+	severity, ok := parseSeverity(s)
+	if !ok {
+		return "high"
+	}
+	return severity
+}
+
+func parseSeverity(s string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "critical":
-		return "critical"
+		return "critical", true
 	case "high", "error", "err":
-		return "high"
+		return "high", true
 	case "medium", "warning", "warn", "moderate":
-		return "medium"
+		return "medium", true
 	case "low", "note":
-		return "low"
+		return "low", true
 	case "info", "informational":
-		return "info"
+		return "info", true
 	default:
-		return "info"
+		return "", false
 	}
 }
 
@@ -327,7 +339,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		opts.DataDir = toolset.DataDir
 	}
 	if opts.MaxSnapshots <= 0 {
-		opts.MaxSnapshots = 16
+		opts.MaxSnapshots = 64
 	}
 	repo := strings.TrimSpace(opts.Repo)
 	if repo != "" && !repoPattern.MatchString(repo) {
@@ -437,6 +449,9 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		switch tr.Status {
 		case StatusRan:
 			progress("[scan] %s: %d finding(s)", toolName, len(findings))
+			if tr.Incomplete {
+				progress("[scan] %s: incomplete: %s", toolName, tr.Message)
+			}
 		case StatusNoTargets:
 			progress("[scan] %s: no matching targets", toolName)
 		case StatusError:
@@ -554,10 +569,12 @@ func applyPolicy(findings []Finding, pol policy.Policy, now time.Time) *PolicyIn
 
 func summarize(report *Report, pol *policy.Policy, explicitFailOn bool, requireAll bool) {
 	s := Summary{FailOn: report.FailOn, MaxSeverity: "none"}
+	incomplete := false
 	for _, tr := range report.Tools {
 		switch tr.Status {
 		case StatusRan:
 			s.ToolsRun++
+			incomplete = incomplete || tr.Incomplete
 		case StatusNoTargets:
 			s.ToolsNoTargets++
 		case StatusMissing:
@@ -605,7 +622,7 @@ func summarize(report *Report, pol *policy.Policy, explicitFailOn bool, requireA
 	switch {
 	case s.ToolsError > 0:
 		s.ExitCode = 1
-	case requireAll && s.ToolsMissing > 0:
+	case requireAll && (s.ToolsMissing > 0 || incomplete):
 		s.ExitCode = 1
 	case s.ToolsRun == 0 && s.ToolsNoTargets == 0:
 		// Every selected scanner was missing: setup failure rather than clean.
@@ -644,6 +661,7 @@ type jsonFinding struct {
 
 type jsonDoc struct {
 	Schema       string          `json:"schema"`
+	Status       string          `json:"status"`
 	Findings     *[]jsonFinding  `json:"findings"`
 	Files        json.RawMessage `json:"files"`
 	FilesScanned int             `json:"files_scanned"`
@@ -659,6 +677,31 @@ func parseJSONDoc(stdout string) (jsonDoc, []jsonFinding, bool) {
 		return doc, nil, false
 	}
 	return doc, *doc.Findings, true
+}
+
+// noTargets reports whether a scanner said it found nothing to scan. Scanners
+// may print {"status":"no_targets"}; current releases print one sentence. The
+// sentence counts only when it is the whole output, so the same words inside a
+// longer error are still reported as an error.
+func noTargets(doc jsonDoc, out, errOut, sentence string) bool {
+	if doc.Status == StatusNoTargets {
+		return true
+	}
+	text := strings.TrimSpace(out + "\n" + errOut)
+	return !strings.ContainsAny(text, "\r\n") && strings.Contains(strings.ToLower(text), sentence)
+}
+
+// checkSeverities turns unknown severities into a scanner error. The findings
+// are still reported, as high.
+func checkSeverities(tr ToolResult, raw []jsonFinding) ToolResult {
+	for _, jf := range raw {
+		if _, ok := parseSeverity(jf.Severity); !ok {
+			tr.Status = StatusError
+			tr.Message = fmt.Sprintf("unknown severity %q for rule %s; reported as high", jf.Severity, firstNonEmpty(jf.RuleID, jf.ID, "(none)"))
+			return tr
+		}
+	}
+	return tr
 }
 
 func rawString(raw json.RawMessage) string {
@@ -707,7 +750,7 @@ func runAgentPreflight(ctx context.Context, opts *Options, absRoot string, res t
 	doc, raw, ok := parseJSONDoc(out)
 	if !ok {
 		combined := out + "\n" + errOut
-		if strings.Contains(strings.ToLower(combined), "no agent or mcp configuration found") {
+		if noTargets(doc, out, errOut, "no agent or mcp configuration found") {
 			tr.Status = StatusNoTargets
 			return tr, nil
 		}
@@ -728,7 +771,7 @@ func runAgentPreflight(ctx context.Context, opts *Options, absRoot string, res t
 			Suggestion: jf.Suggestion,
 		})
 	}
-	return tr, findings
+	return checkSeverities(tr, raw), findings
 }
 
 func runPreflight(ctx context.Context, opts *Options, absRoot string, res toolset.Resolved) (ToolResult, []Finding) {
@@ -739,10 +782,10 @@ func runPreflight(ctx context.Context, opts *Options, absRoot string, res toolse
 	if code == 124 {
 		return toolError(tr, out+errOut, "timed out"), nil
 	}
-	_, raw, ok := parseJSONDoc(out)
+	doc, raw, ok := parseJSONDoc(out)
 	if !ok {
 		combined := out + "\n" + errOut
-		if strings.Contains(strings.ToLower(combined), "no recognized adapter config") {
+		if noTargets(doc, out, errOut, "no recognized adapter config") {
 			tr.Status = StatusNoTargets
 			return tr, nil
 		}
@@ -762,7 +805,7 @@ func runPreflight(ctx context.Context, opts *Options, absRoot string, res toolse
 			Suggestion: jf.Suggestion,
 		})
 	}
-	return tr, findings
+	return checkSeverities(tr, raw), findings
 }
 
 func runTrustgate(ctx context.Context, opts *Options, absRoot string, res toolset.Resolved, repo, contextAbs string) (ToolResult, []Finding) {
@@ -806,7 +849,7 @@ func runTrustgate(ctx context.Context, opts *Options, absRoot string, res toolse
 			Suggestion: jf.Recommendation,
 		})
 	}
-	return tr, findings
+	return checkSeverities(tr, raw), findings
 }
 
 func runPreflightDetect(ctx context.Context, opts *Options, absRoot string, res toolset.Resolved) (ToolResult, []Finding) {
@@ -827,7 +870,7 @@ func runPreflightDetect(ctx context.Context, opts *Options, absRoot string, res 
 	doc, raw, ok := parseJSONDoc(out)
 	if !ok {
 		combined := out + "\n" + errOut
-		if strings.Contains(strings.ToLower(combined), "no supported telemetry files found") {
+		if noTargets(doc, out, errOut, "no supported telemetry files found") {
 			tr.Status = StatusNoTargets
 			return tr, nil
 		}
@@ -863,23 +906,25 @@ func runPreflightDetect(ctx context.Context, opts *Options, absRoot string, res 
 			Suggestion: firstNonEmpty(jf.Suggestion, jf.Recommendation),
 		})
 	}
-	return tr, findings
+	return checkSeverities(tr, raw), findings
 }
 
+// maxSnapshotBytes caps one AIG snapshot passed to the analyzer.
+const maxSnapshotBytes = 16 << 20
+
+var aigSchemaMarker = []byte("agent-identity-graph/v1")
+
 // FindAIGSnapshots returns JSON files under root that declare the AIG snapshot
-// schema (agent-identity-graph/v1), sorted by path and capped at max.
-func FindAIGSnapshots(root string, max int) []string {
+// schema (agent-identity-graph/v1), sorted by path and capped at max. skipped
+// counts snapshots that exist but were left out because of the cap or size.
+func FindAIGSnapshots(root string, max int) (snapshots []string, skipped int) {
 	if max <= 0 {
-		max = 16
+		max = 64
 	}
-	var out []string
 	skip := map[string]bool{".git": true, "node_modules": true, "vendor": true, ".venv": true, "dist": true, "target": true}
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
-		}
-		if len(out) >= max {
-			return fs.SkipAll
 		}
 		if d.IsDir() {
 			if path != root && skip[d.Name()] {
@@ -887,41 +932,69 @@ func FindAIGSnapshots(root string, max int) []string {
 			}
 			return nil
 		}
-		if !strings.EqualFold(filepath.Ext(d.Name()), ".json") {
+		if !d.Type().IsRegular() || !strings.EqualFold(filepath.Ext(d.Name()), ".json") {
 			return nil
 		}
-		if info, ierr := d.Info(); ierr != nil || info.Size() > 16<<20 {
+		info, ierr := d.Info()
+		if ierr != nil || !fileContains(path, aigSchemaMarker) {
 			return nil
 		}
-		f, oerr := os.Open(path)
-		if oerr != nil {
+		if info.Size() > maxSnapshotBytes {
+			skipped++
 			return nil
 		}
-		buf := make([]byte, 4096)
-		n, _ := f.Read(buf)
-		_ = f.Close()
-		if bytes.Contains(buf[:n], []byte("agent-identity-graph/v1")) {
-			out = append(out, path)
-		}
+		snapshots = append(snapshots, path)
 		return nil
 	})
-	sort.Strings(out)
-	if len(out) > max {
-		out = out[:max]
+	sort.Strings(snapshots)
+	if len(snapshots) > max {
+		skipped += len(snapshots) - max
+		snapshots = snapshots[:max]
 	}
-	return out
+	return snapshots, skipped
+}
+
+// fileContains streams a file looking for marker, so the whole file is checked
+// without loading it into memory.
+func fileContains(path string, marker []byte) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 64*1024)
+	kept := 0
+	for {
+		n, err := f.Read(buf[kept:])
+		if bytes.Contains(buf[:kept+n], marker) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		// Keep a tail so a marker split across two reads is still found.
+		total := kept + n
+		kept = min(total, len(marker)-1)
+		copy(buf, buf[total-kept:total])
+	}
 }
 
 func runAIG(ctx context.Context, opts *Options, absRoot string, res toolset.Resolved) (ToolResult, []Finding) {
 	tr := ToolResult{Name: "aig"}
-	snapshots := FindAIGSnapshots(absRoot, opts.MaxSnapshots)
-	if len(snapshots) == 0 {
+	snapshots, skipped := FindAIGSnapshots(absRoot, opts.MaxSnapshots)
+	if len(snapshots) == 0 && skipped == 0 {
 		tr.Status = StatusNoTargets
 		return tr, nil
 	}
 	tr.Status = StatusRan
 	tr.Targets = len(snapshots)
+	if skipped > 0 {
+		tr.Incomplete = true
+		tr.Message = fmt.Sprintf("analyzed %d of %d snapshots; %d skipped (limits: %d files, %d MiB each)",
+			len(snapshots), len(snapshots)+skipped, skipped, opts.MaxSnapshots, maxSnapshotBytes>>20)
+	}
 	var findings []Finding
+	var allRaw []jsonFinding
 	for _, snap := range snapshots {
 		args := []string{"analyze", snap, "--out", "json", "--fail-on", "none"}
 		out, errOut, code := opts.Exec(ctx, res, args, absRoot)
@@ -932,6 +1005,7 @@ func runAIG(ctx context.Context, opts *Options, absRoot string, res toolset.Reso
 		if !ok {
 			return toolError(tr, out+"\n"+errOut, fmt.Sprintf("unexpected output for %s (exit %d)", relPath(absRoot, snap), code)), nil
 		}
+		allRaw = append(allRaw, raw...)
 		relSnap := relPath(absRoot, snap)
 		for _, jf := range raw {
 			msg := firstNonEmpty(jf.Message, jf.Summary, jf.Description)
@@ -952,7 +1026,7 @@ func runAIG(ctx context.Context, opts *Options, absRoot string, res toolset.Reso
 			})
 		}
 	}
-	return tr, findings
+	return checkSeverities(tr, allRaw), findings
 }
 
 func toolError(tr ToolResult, output, fallback string) ToolResult {

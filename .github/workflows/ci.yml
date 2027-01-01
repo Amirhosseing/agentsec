@@ -173,3 +173,31 @@ jobs:
             doctor.txt
             tools.txt
             quickstart.out
+
+  # Runs the Action the way users do: download the published bundle, check its
+  # checksum and signer, extract and scan. The version is pinned because a
+  # release pull request names a version that is not published yet.
+  action-published:
+    name: action with the published bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./
+        with:
+          version: "0.9.2"
+          path: examples/fixtures/agent-preflight
+          fail-on: none
+          upload-sarif: "false"
+          comment-pr: "false"
+      - name: Check the report
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          r = json.load(open("agentsec-report.json"))
+          assert r["version"] == "0.9.2" and r["summary"]["tools_error"] == 0 and r["summary"]["high"] >= 1, r["summary"]
+          PY
