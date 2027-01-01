@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -538,5 +539,78 @@ func TestSARIFSecuritySeverityUsesHighest(t *testing.T) {
 	}
 	if _, ok := rules[1].Properties["security-severity"]; ok {
 		t.Error("info rule must not carry a score")
+	}
+}
+
+func TestBaselineFlagsExtraCopiesAndEscalations(t *testing.T) {
+	root := setupWorkspace(t)
+	item := func(line int, severity string) string {
+		return fmt.Sprintf(`{"rule_id":"mcp/x","title":"X","severity":%q,"message":"same","file":"app/.mcp.json","line":%d}`, severity, line)
+	}
+	run := func(baseline string, items ...string) Report {
+		t.Helper()
+		fake := defaultFake()
+		fake.outputs["agent-preflight"] = func(string) (string, string, int) {
+			return `{"files":1,"findings":[` + strings.Join(items, ",") + `]}`, "", 0
+		}
+		opts := baseOpts(root, fake)
+		opts.Tools = []string{"agent-preflight"}
+		opts.BaselineFile = baseline
+		report, err := Run(context.Background(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	save := func(r Report) string {
+		path := filepath.Join(t.TempDir(), "baseline.json")
+		writeJSONFile(t, path, r)
+		return path
+	}
+	one := run("", item(3, "error"))
+	two := run("", item(3, "error"), item(9, "error"))
+	medium := run("", item(3, "warning"))
+	for _, tc := range []struct {
+		name                        string
+		baseline                    Report
+		items                       []string
+		added, existing, gone, code int
+	}{
+		{"moved line", one, []string{item(50, "error")}, 0, 1, 0, 0},
+		{"extra copy", one, []string{item(3, "error"), item(9, "error")}, 1, 1, 0, 2},
+		{"one copy fixed", two, []string{item(3, "error")}, 0, 1, 1, 0},
+		{"severity increased", medium, []string{item(3, "error")}, 1, 0, 0, 2},
+		{"severity decreased", one, []string{item(3, "warning")}, 0, 1, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := run(save(tc.baseline), tc.items...)
+			b := got.Baseline
+			if b.New != tc.added || b.Existing != tc.existing || b.Fixed != tc.gone || got.Summary.ExitCode != tc.code {
+				t.Errorf("new=%d existing=%d fixed=%d exit=%d", b.New, b.Existing, b.Fixed, got.Summary.ExitCode)
+			}
+		})
+	}
+
+	// A report without severities must not turn every finding into a new one.
+	unknown := one
+	unknown.Findings = append([]Finding(nil), one.Findings...)
+	unknown.Findings[0].Severity = ""
+	if got := run(save(unknown), item(3, "error")); got.Baseline.New != 0 {
+		t.Errorf("unknown baseline severity: %+v", got.Baseline)
+	}
+	// A policy override in the baseline is not a scanner severity change.
+	overridden := one
+	overridden.Findings = append([]Finding(nil), one.Findings...)
+	overridden.Findings[0].Severity = "low"
+	overridden.Findings[0].Policy = &FindingPolicy{Action: "override", OriginalSeverity: "high"}
+	if got := run(save(overridden), item(3, "error")); got.Baseline.New != 0 {
+		t.Errorf("overridden baseline severity: %+v", got.Baseline)
+	}
+
+	if d := DiffReports(one, two); d.Summary.New != 1 || d.Summary.Unchanged != 1 || d.Summary.Fixed != 0 {
+		t.Errorf("diff with extra copy = %+v", d.Summary)
+	}
+	if d := DiffReports(two, one); d.Summary.Fixed != 1 || d.Summary.Unchanged != 1 || d.Summary.New != 0 {
+		t.Errorf("diff with fixed copy = %+v", d.Summary)
 	}
 }

@@ -69,6 +69,19 @@ def main():
         if r["ruleIndex"] != ids.index(r["ruleId"]):
             print("FAIL: ruleIndex mismatch: %s" % r)
             sys.exit(1)
+    # A new copy of a known finding shares its fingerprint but must not be dropped.
+    known, new = result("trustgate:TG-003", "fp1"), result("trustgate:TG-003", "fp1")
+    known["suppressions"] = [{"kind": "external"}]
+    with open(a, "w", encoding="utf-8") as fh:
+        json.dump(sarif([rule("trustgate:TG-003")], [known, new, new]), fh)
+    dup_out = os.path.join(tmp, "dup.sarif")
+    if run(["--output", dup_out, "--reports", a]).returncode != 0:
+        print("FAIL: duplicate merge exited non-zero")
+        sys.exit(1)
+    kept = json.load(open(dup_out, encoding="utf-8"))["runs"][0]["results"]
+    if sorted(bool(r.get("suppressions")) for r in kept) != [False, True]:
+        print("FAIL: duplicate merge kept %s" % kept)
+        sys.exit(1)
     if merged_results["properties"].get("failOn") != "high" or merged_results["properties"].get("policy") != {"suppressed": 1}:
         print("FAIL: properties = %s" % merged_results["properties"])
         sys.exit(1)

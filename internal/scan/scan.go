@@ -365,10 +365,6 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 			baselineSnapshot = &snapshot
 		}
 	}
-	baselineSet := map[string]bool(nil)
-	if baselineSnapshot != nil {
-		baselineSet = baselineSnapshot.Findings
-	}
 	var (
 		changedSet map[string]bool
 		changed    []string
@@ -452,16 +448,10 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	// baseline "fixed" counts compare against everything that was scanned.
 	ensureFingerprints(report.Findings)
 	fullFindings := append([]Finding(nil), report.Findings...)
-	if baselineSet != nil {
-		// Mark statuses on the full result first; statistics are computed on
-		// the displayed (possibly changed-only filtered) findings below.
-		for i := range report.Findings {
-			if baselineSet[report.Findings[i].Fingerprint] {
-				report.Findings[i].Status = "existing"
-			} else {
-				report.Findings[i].Status = "new"
-			}
-		}
+	if baselineSnapshot != nil {
+		// Mark statuses on the full result before filtering or policy overrides;
+		// statistics are computed on the displayed findings below.
+		classifyBaseline(report.Findings, *baselineSnapshot)
 	}
 	if changedSet != nil {
 		filtered, dropped := filterChanged(report.Findings, changedSet, trustInputsChanged(absRoot, changed))
@@ -492,7 +482,6 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	}
 	if baselineSnapshot != nil {
 		report.Baseline = applyBaseline(report.Findings, *baselineSnapshot, fullFindings, report.Tools)
-		// applyBaseline sets Status; existing/new markers survive filtering.
 		progress("[scan] baseline: %d new, %d existing, %d fixed, %d unverified", report.Baseline.New, report.Baseline.Existing, report.Baseline.Fixed, report.Baseline.Unverified)
 	}
 	// Tool finding counts reflect the displayed findings.

@@ -72,7 +72,10 @@ type BaselineReportMeta struct {
 type BaselineSnapshot struct {
 	Findings map[string]bool
 	ByTool   map[string]map[string]bool
-	Count    int
+	// Ranks holds the scanner severity rank of every occurrence of a
+	// fingerprint, highest first. Zero means the baseline has no severity.
+	Ranks map[string][]int
+	Count int
 	// Meta carries the optional expiry recorded in the baseline report.
 	Meta *BaselineReportMeta
 }
@@ -110,15 +113,20 @@ func LoadBaselineSnapshot(path string) (BaselineSnapshot, error) {
 	snapshot := BaselineSnapshot{
 		Findings: make(map[string]bool, len(doc.Findings)),
 		ByTool:   map[string]map[string]bool{},
+		Ranks:    make(map[string][]int, len(doc.Findings)),
 		Count:    len(doc.Findings),
 		Meta:     doc.BaselineMeta,
 	}
 	for _, f := range doc.Findings {
 		snapshot.Findings[f.Fingerprint] = true
+		snapshot.Ranks[f.Fingerprint] = append(snapshot.Ranks[f.Fingerprint], scannerRank(f))
 		if snapshot.ByTool[f.Tool] == nil {
 			snapshot.ByTool[f.Tool] = map[string]bool{}
 		}
 		snapshot.ByTool[f.Tool][f.Fingerprint] = true
+	}
+	for _, ranks := range snapshot.Ranks {
+		sortBaselineRanks(ranks)
 	}
 	return snapshot, nil
 }
@@ -200,26 +208,67 @@ func completedTools(results []ToolResult) map[string]bool {
 	return completed
 }
 
-// applyBaseline classifies findings against the baseline fingerprint set and
-// returns the baseline diff statistics. Fixed counts only baseline fingerprints
+// scannerRank returns the severity rank a scanner assigned, before any policy
+// override, so changing a policy never makes an existing finding look new.
+func scannerRank(f Finding) int {
+	if f.Policy != nil && f.Policy.OriginalSeverity != "" {
+		return Rank(f.Policy.OriginalSeverity)
+	}
+	return Rank(f.Severity)
+}
+
+// sortBaselineRanks orders ranks highest first. Unknown ranks (0) come first
+// because they match any severity: reports without severities stay usable.
+func sortBaselineRanks(ranks []int) {
+	sort.Slice(ranks, func(i, j int) bool {
+		if (ranks[i] == 0) != (ranks[j] == 0) {
+			return ranks[i] == 0
+		}
+		return ranks[i] > ranks[j]
+	})
+}
+
+// classifyBaseline sets Status on every finding. Each baseline occurrence
+// covers at most one current occurrence of equal or lower severity, so an extra
+// identical finding and a finding whose severity increased are both new.
+func classifyBaseline(findings []Finding, snapshot BaselineSnapshot) {
+	groups := map[string][]int{}
+	for i := range findings {
+		fp := findings[i].Fingerprint
+		groups[fp] = append(groups[fp], i)
+	}
+	for fp, group := range groups {
+		sort.SliceStable(group, func(a, b int) bool {
+			return scannerRank(findings[group[a]]) > scannerRank(findings[group[b]])
+		})
+		known, next := snapshot.Ranks[fp], 0
+		for _, i := range group {
+			if next < len(known) && (known[next] == 0 || known[next] >= scannerRank(findings[i])) {
+				findings[i].Status = "existing"
+				next++
+			} else {
+				findings[i].Status = "new"
+			}
+		}
+	}
+}
+
+// applyBaseline returns the baseline diff statistics for findings already
+// marked by classifyBaseline. Fixed counts only baseline fingerprints
 // whose originating tool ran successfully. Missing or failed tools leave their
 // previous findings unverified rather than incorrectly reporting them fixed.
 func applyBaseline(findings []Finding, snapshot BaselineSnapshot, currentAll []Finding, toolResults []ToolResult) *BaselineDiff {
-	present := make(map[string]bool, len(currentAll))
+	present := make(map[string]int, len(currentAll))
 	for _, f := range currentAll {
-		present[f.Fingerprint] = true
+		present[f.Fingerprint]++
 	}
 	bd := &BaselineDiff{BaselineFindings: snapshot.Count, NewMaxSeverity: "none"}
 	comparable := completedTools(toolResults)
-	baseline := snapshot.Findings
 	for i := range findings {
-		fp := findings[i].Fingerprint
-		if baseline[fp] {
-			findings[i].Status = "existing"
+		if findings[i].Status == "existing" {
 			bd.Existing++
 			continue
 		}
-		findings[i].Status = "new"
 		bd.New++
 		if findings[i].Policy != nil && findings[i].Policy.Action == "allow" {
 			// Allowed (suppressed) new findings do not contribute to the new
@@ -244,13 +293,14 @@ func applyBaseline(findings []Finding, snapshot BaselineSnapshot, currentAll []F
 	}
 	for tool, fingerprints := range snapshot.ByTool {
 		for fp := range fingerprints {
-			if present[fp] {
+			gone := len(snapshot.Ranks[fp]) - present[fp]
+			if gone <= 0 {
 				continue
 			}
 			if comparable[tool] {
-				bd.Fixed++
+				bd.Fixed += gone
 			} else {
-				bd.Unverified++
+				bd.Unverified += gone
 			}
 		}
 	}

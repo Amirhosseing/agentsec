@@ -14,6 +14,10 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 
 - On pull requests, the Action now enforces the base commit's `policy-file`, so a pull request cannot waive its own findings. Merge a waiver first, or set `policy-source: head` for the previous behaviour.
 
+### Fixed
+
+- A baseline no longer hides an extra identical finding in the same file, or a finding whose severity increased. Both now count as new. Report diffs and merged SARIF also keep every copy.
+
 ## [0.9.2] - 2027-01-01
 
 ### Security

@@ -69,7 +69,14 @@ def main():
                     rules.append(rule)
             for result in run.get("results", []):
                 fp = (result.get("partialFingerprints") or {}).get("agentsec/v1", "")
-                key = (result.get("ruleId"), fp) if fp else (
+                # Identical findings share a fingerprint, so include the place and
+                # whether the result is suppressed: a new copy must survive.
+                key = (
+                    result.get("ruleId"),
+                    fp,
+                    json.dumps(result.get("locations", []), sort_keys=True),
+                    bool(result.get("suppressions")),
+                ) if fp else (
                     result.get("ruleId"),
                     json.dumps(result.get("message", {}), sort_keys=True),
                     json.dumps(result.get("locations", []), sort_keys=True),
