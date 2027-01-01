@@ -286,7 +286,15 @@ const maxTemplateProbeBytes = 4 << 20
 // cross-file analysis: workflows, Terraform or CloudFormation templates. When a
 // possible template cannot be inspected (deleted, oversized or not a regular
 // file) it returns true, so findings are kept rather than silently dropped.
+//
+// Files are opened through os.Root, so neither a path nor a symlinked directory
+// can make the probe read outside the scan root.
 func trustInputsChanged(root string, changed []string) bool {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return true
+	}
+	defer dir.Close()
 	for _, name := range changed {
 		rel := normalizeRelPath(name)
 		lower := strings.ToLower(rel)
@@ -299,12 +307,12 @@ func trustInputsChanged(root string, changed []string) bool {
 		default:
 			continue
 		}
-		full := filepath.Join(root, filepath.FromSlash(rel))
-		info, err := os.Lstat(full)
+		local := filepath.FromSlash(rel)
+		info, err := dir.Lstat(local)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxTemplateProbeBytes {
 			return true
 		}
-		data, err := os.ReadFile(full)
+		data, err := dir.ReadFile(local)
 		if err != nil || bytes.Contains(data, []byte("AWSTemplateFormatVersion")) || bytes.Contains(data, []byte("AWS::")) {
 			return true
 		}
