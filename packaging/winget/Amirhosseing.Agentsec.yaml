@@ -1,7 +1,7 @@
 # Refreshed by the release workflow (scripts/update_packaging.py) from checksums.txt.
 # Submitting this manifest to microsoft/winget-pkgs is a manual step (wingetcreate submit).
 PackageIdentifier: Amirhosseing.Agentsec
-PackageVersion: 0.9.1
+PackageVersion: 0.9.2
 PackageLocale: en-US
 Publisher: Amirhosseing
 PublisherUrl: https://github.com/Amirhosseing
@@ -32,27 +32,27 @@ Documentations:
 Installers:
   - Architecture: x64
     InstallerType: zip
-    InstallerUrl: https://github.com/Amirhosseing/agentsec/releases/download/v0.9.1/agentsec_0.9.1_windows_amd64.zip
-    InstallerSha256: c083b5e0ab1c5de3697e730eacc24758b78a6494b25d5af06f260c722be531cf
+    InstallerUrl: https://github.com/Amirhosseing/agentsec/releases/download/v0.9.2/agentsec_0.9.2_windows_amd64.zip
+    InstallerSha256: f90d7cba561f25b20be0bc6ab1827b3c9ffeaf7efd429d48fa6d41511ed77233
     NestedInstallerType: portable
     NestedInstallerFiles:
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\agentsec.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\agentsec.exe
         PortableCommandAlias: agentsec
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\mcpmap.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\mcpmap.exe
         PortableCommandAlias: mcpmap
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\aig.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\aig.exe
         PortableCommandAlias: aig
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\agentir.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\agentir.exe
         PortableCommandAlias: agentir
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\trustgate.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\trustgate.exe
         PortableCommandAlias: trustgate
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\preflight-detect.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\preflight-detect.exe
         PortableCommandAlias: preflight-detect
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\agent-preflight.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\agent-preflight.exe
         PortableCommandAlias: agent-preflight
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\preflight.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\preflight.exe
         PortableCommandAlias: preflight
-      - RelativeFilePath: agentsec_0.9.1_windows_amd64\agent-catalog.exe
+      - RelativeFilePath: agentsec_0.9.2_windows_amd64\agent-catalog.exe
         PortableCommandAlias: agent-catalog
 ManifestType: singleton
 ManifestVersion: 1.6.0
