@@ -10,6 +10,8 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Cross-tool finding correlation, historical reporting and remediation plans.
 - Enterprise authentication, workspace isolation and granular authorization.
 
+## [0.9.2] - 2027-01-01
+
 ### Security
 
 - File previews (`/api/preview`) and MCP `resources/read` no longer return the server's token, TLS key and audit files, `.agentsec/tokens.json` or common credential files. Previously a viewer token could read the operator token when the tokens file was inside the workspace, which is the `agentsec init` default. Rotate operator tokens if viewer tokens were shared.
@@ -353,7 +355,8 @@ First unified product release of the Agent Security Stack.
 - `agentsec doctor` runs each tool's own self-test; cross-tool integration coverage is currently the bundle demo and the catalog/incident recipes.
 - Windows arm64 is not bundled (preflight/agent-preflight provide it; other tools do not).
 
-[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/Amirhosseing/agentsec/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.9.2
 [0.9.1]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.9.1
 [0.9.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.9.0
 [0.8.0]: https://github.com/Amirhosseing/agentsec/releases/tag/v0.8.0

@@ -30,7 +30,7 @@ Eight offline, read-only-by-default Go tools for the full lifecycle of an AI-age
 ```sh
 brew tap Amirhosseing/agentsec https://github.com/Amirhosseing/agentsec && brew install agentsec
 scoop bucket add agentsec https://github.com/Amirhosseing/agentsec && scoop install agentsec
-docker pull ghcr.io/amirhosseing/agentsec:0.9.1
+docker pull ghcr.io/amirhosseing/agentsec:0.9.2
 # or download a release archive for your OS/arch and run `agentsec doctor --require-all`
 ```
 

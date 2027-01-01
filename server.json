@@ -7,12 +7,12 @@
     "url": "https://github.com/Amirhosseing/agentsec",
     "source": "github"
   },
-  "version": "0.9.1",
+  "version": "0.9.2",
   "websiteUrl": "https://github.com/Amirhosseing/agentsec#readme",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/amirhosseing/agentsec:0.9.1",
+      "identifier": "ghcr.io/amirhosseing/agentsec:0.9.2",
       "transport": {
         "type": "stdio"
       },
