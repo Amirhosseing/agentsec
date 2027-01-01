@@ -394,6 +394,8 @@ func cmdMCP(env cliEnv, opts toolset.ResolveOptions, args []string) int {
 		Tools:     allowTools,
 		AuditLog:  auditLog,
 		RateLimit: rateLimit,
+
+		ProtectedFiles: []string{tokensFile, tokenFileFlag, tlsKeyPath, auditLogPath},
 	})
 	if err != nil {
 		fmt.Fprintf(env.stderr, "agentsec: mcp serve: %v\n", err)
