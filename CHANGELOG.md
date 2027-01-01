@@ -10,6 +10,10 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Cross-tool finding correlation, historical reporting and remediation plans.
 - Enterprise authentication, workspace isolation and granular authorization.
 
+### Fixed
+
+- A baseline no longer hides an extra identical finding in the same file, or a finding whose severity increased. Both now count as new. Report diffs and merged SARIF also keep every copy.
+
 ## [0.9.2] - 2027-01-01
 
 ### Security

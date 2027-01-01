@@ -55,30 +55,36 @@ func policyLabel(f Finding) string {
 // "fixed" findings require current coverage, and findings in both are "changed" when
 // their severity or policy decision differs (otherwise unchanged).
 func DiffReports(from, to Report) ReportDiff {
-	fromSet := make(map[string]Finding, len(from.Findings))
-	toSet := make(map[string]Finding, len(to.Findings))
+	fromSet := make(map[string][]Finding, len(from.Findings))
+	toSet := make(map[string][]Finding, len(to.Findings))
 	fromList := append([]Finding(nil), from.Findings...)
 	toList := append([]Finding(nil), to.Findings...)
 	ensureFingerprints(fromList)
 	ensureFingerprints(toList)
 	for _, f := range fromList {
-		fromSet[f.Fingerprint] = f
+		fromSet[f.Fingerprint] = append(fromSet[f.Fingerprint], f)
 	}
 	for _, f := range toList {
-		toSet[f.Fingerprint] = f
+		toSet[f.Fingerprint] = append(toSet[f.Fingerprint], f)
+	}
+	// Identical findings share a fingerprint. Pair them from the most severe
+	// down; unpaired occurrences are new or fixed.
+	for _, set := range []map[string][]Finding{fromSet, toSet} {
+		for _, list := range set {
+			sort.SliceStable(list, func(i, j int) bool { return Rank(list[i].Severity) > Rank(list[j].Severity) })
+		}
 	}
 	diff := ReportDiff{Schema: DiffSchema, New: []Finding{}, Fixed: []Finding{}, Changed: []FindingChange{}}
 	diff.Summary.NewMaxSeverity = "none"
 	diff.Summary.FixedMaxSeverity = "none"
-	for fp, f := range toSet {
-		prev, ok := fromSet[fp]
-		if !ok {
+	compare := func(fp string, f Finding, prev *Finding) {
+		if prev == nil {
 			diff.New = append(diff.New, f)
 			diff.Summary.New++
 			if Rank(f.Severity) > Rank(diff.Summary.NewMaxSeverity) {
 				diff.Summary.NewMaxSeverity = f.Severity
 			}
-			continue
+			return
 		}
 		ch := FindingChange{
 			Fingerprint:  fp,
@@ -89,7 +95,7 @@ func DiffReports(from, to Report) ReportDiff {
 			Message:      f.Message,
 			SeverityFrom: prev.Severity,
 			SeverityTo:   f.Severity,
-			PolicyFrom:   policyLabel(prev),
+			PolicyFrom:   policyLabel(*prev),
 			PolicyTo:     policyLabel(f),
 		}
 		if prev.Severity != f.Severity {
@@ -106,6 +112,15 @@ func DiffReports(from, to Report) ReportDiff {
 			diff.Summary.Unchanged++
 		}
 	}
+	for fp, list := range toSet {
+		for i, f := range list {
+			var prev *Finding
+			if i < len(fromSet[fp]) {
+				prev = &fromSet[fp][i]
+			}
+			compare(fp, f, prev)
+		}
+	}
 	completed := completedTools(to.Tools)
 	diff.Unverified = []Finding{}
 	changed := map[string]bool{}
@@ -114,10 +129,13 @@ func DiffReports(from, to Report) ReportDiff {
 			changed[normalizeRelPath(file)] = true
 		}
 	}
-	for fp, f := range fromSet {
-		if _, ok := toSet[fp]; ok {
-			continue
+	var gone []Finding
+	for fp, list := range fromSet {
+		if n := len(toSet[fp]); n < len(list) {
+			gone = append(gone, list[n:]...)
 		}
+	}
+	for _, f := range gone {
 		if !completed[f.Tool] || (to.ChangedOnly != nil && f.File != "" && !changed[normalizeRelPath(f.File)]) {
 			diff.Unverified = append(diff.Unverified, f)
 			diff.Summary.Unverified++
