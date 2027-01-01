@@ -10,6 +10,10 @@ All notable changes to AgentSec are documented here. The format follows [Keep a 
 - Cross-tool finding correlation, historical reporting and remediation plans.
 - Enterprise authentication, workspace isolation and granular authorization.
 
+### Changed
+
+- On pull requests, the Action now enforces the base commit's `policy-file`, so a pull request cannot waive its own findings. Merge a waiver first, or set `policy-source: head` for the previous behaviour.
+
 ## [0.9.2] - 2027-01-01
 
 ### Security

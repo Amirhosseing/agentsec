@@ -39,6 +39,10 @@ inputs:
     description: "Optional agentsec.policy/v1 YAML/JSON policy file (for example .agentsec/policy.yml): per-path thresholds, allowlisted findings with owner + expiry, severity overrides."
     required: false
     default: ""
+  policy-source:
+    description: "Which copy of policy-file to enforce: 'auto' (default: the base commit on pull requests, so a pull request cannot waive its own findings; the checkout otherwise), 'base' (same as auto) or 'head' (always the checkout)."
+    required: false
+    default: "auto"
   sarif-file:
     description: "Path for the merged SARIF 2.1.0 report, relative to the workspace."
     required: false
@@ -151,6 +155,7 @@ runs:
         INPUT_REQUIRE_ALL: ${{ inputs.require-all }}
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_POLICY_FILE: ${{ inputs.policy-file }}
+        INPUT_POLICY_SOURCE: ${{ inputs.policy-source }}
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
         INPUT_VERIFY_ATTESTATION: ${{ inputs.verify-attestation }}
         INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
