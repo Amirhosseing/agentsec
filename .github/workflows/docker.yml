@@ -12,7 +12,10 @@ on:
         required: false
         type: string
 
-permissions: read-all
+# release.yml calls this workflow. GitHub refuses to start the release if a job
+# here requests more than that caller grants, so keep this to contents: read.
+permissions:
+  contents: read
 
 jobs:
   image-smoke:
